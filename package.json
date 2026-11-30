@@ -1,0 +1,38 @@
+{
+  "name": "larptube",
+  "version": "1.0.0",
+  "description": "Self-hosted, ad-free 4-app video platform (LarpTube, LarpTube Studio, LarpTube Kids, LarpTube Music) with Developer API and Google OAuth support.",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node scripts/smoke-test.js",
+    "db:backup": "node -e \"const fs=require('node:fs');const path=require('node:path');const {db,DATA_DIR}=require('./src/db');const dir=path.join(DATA_DIR,'backups');fs.mkdirSync(dir,{recursive:true});const out=path.join(dir,'larptube-'+Date.now()+'.db').replace(/'/g,\\\"''\\\");db.exec(\\\"VACUUM INTO '\\\"+out+\\\"'\\\");console.log('Saved backup:',out);\""
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/PromptGPTX/LarpTube.git"
+  },
+  "homepage": "https://github.com/PromptGPTX/LarpTube#readme",
+  "bugs": {
+    "url": "https://github.com/PromptGPTX/LarpTube/issues"
+  },
+  "keywords": [
+    "youtube-clone",
+    "video-platform",
+    "self-hosted",
+    "sqlite",
+    "express",
+    "creator-studio",
+    "larptube"
+  ],
+  "author": "PromptGPTX",
+  "license": "MIT",
+  "type": "commonjs",
+  "dependencies": {
+    "express": "^5.3.0",
+    "multer": "^2.5.0"
+  }
+}

@@ -1,0 +1,15 @@
+services:
+  larptube:
+    build: .
+    container_name: larptube
+    restart: unless-stopped
+    ports:
+      - "${PORT_MAIN:-3000}:3000"
+      - "${PORT_KIDS:-3001}:3001"
+      - "${PORT_MUSIC:-3002}:3002"
+      - "${PORT_STUDIO:-3003}:3003"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+      - ./uploads:/app/uploads

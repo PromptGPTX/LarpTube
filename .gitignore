@@ -1,0 +1,23 @@
+# Environment & secrets (NEVER commit .env!)
+.env
+.env.local
+.env.*.local
+
+# Dependencies
+node_modules/
+
+# Runtime SQLite database, caches, and user media uploads
+data/
+uploads/
+
+# Optional local binaries (FFmpeg / yt-dlp)
+bin/*.exe
+bin/ffmpeg
+bin/yt-dlp
+
+# Logs & OS artifacts
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.user_uploaded/

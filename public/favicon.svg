@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+  <defs>
+    <linearGradient id="ltFavMain" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff1f5a"/>
+      <stop offset="55%" stop-color="#ff512f"/>
+      <stop offset="100%" stop-color="#8b5cf6"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="32" height="32" rx="10" fill="url(#ltFavMain)"/>
+  <path d="M10.5 10.5v15h9.5v-3.2h-6.1v-11.8z" fill="#ffffff"/>
+  <path d="M17.8 11.2l9 6.8-9 6.8z" fill="#ffffff" opacity="0.96"/>
+</svg>

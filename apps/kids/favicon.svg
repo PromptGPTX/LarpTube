@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+  <defs>
+    <linearGradient id="ltFavKids" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff5a36"/>
+      <stop offset="100%" stop-color="#ffb703"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="3" width="32" height="30" rx="11" fill="url(#ltFavKids)"/>
+  <path d="M14.2 11.8l9.8 6.2-9.8 6.2z" fill="#ffffff"/>
+  <circle cx="27.5" cy="9.5" r="2.6" fill="#fff8d6"/>
+</svg>

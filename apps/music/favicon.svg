@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+  <defs>
+    <linearGradient id="ltFavMusic" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff2e63"/>
+      <stop offset="100%" stop-color="#6d28d9"/>
+    </linearGradient>
+  </defs>
+  <circle cx="18" cy="18" r="16" fill="url(#ltFavMusic)"/>
+  <circle cx="18" cy="18" r="11.2" fill="none" stroke="#ffffff" stroke-opacity="0.4" stroke-width="1.5"/>
+  <path d="M15.2 12.2v9.4a2.9 2.9 0 1 1-1.9-2.7V11l9.5-2v8.8a2.9 2.9 0 1 1-1.9-2.7v-4.2l-5.7 1.3z" fill="#ffffff"/>
+</svg>

@@ -1,0 +1,297 @@
+:root {
+  --bg: #f6f8fd;
+  --surface: #ffffff;
+  --text: #161d29;
+  --muted: #5b677a;
+  --red: #e62117;
+  --blue: #1e90ff;
+  --yellow: #ffd23f;
+  --green: #2ecc71;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: radial-gradient(circle at 12% 18%, rgba(230, 33, 23, 0.05) 0, transparent 26%),
+              radial-gradient(circle at 88% 24%, rgba(30, 144, 255, 0.06) 0, transparent 28%),
+              radial-gradient(circle at 75% 84%, rgba(255, 210, 63, 0.08) 0, transparent 28%),
+              var(--bg);
+  color: var(--text);
+  font-family: 'Nunito', -apple-system, BlinkMacSystemFont, sans-serif;
+  min-height: 100vh;
+}
+a { color: inherit; text-decoration: none; }
+button, input, select { font-family: inherit; }
+.hidden { display: none !important; }
+
+.yk-header {
+  position: sticky;
+  top: 0;
+  z-index: 900;
+  background: #ffffff;
+  box-shadow: 0 4px 20px rgba(28, 36, 52, 0.08);
+  padding: 10px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.yk-logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 22px;
+}
+.yk-tv-icon {
+  width: 42px; height: 42px;
+  background: var(--red);
+  border-radius: 14px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 22px;
+  box-shadow: 0 4px 0 #c71a33;
+}
+.kids-badge {
+  background: var(--yellow);
+  color: #1c2434;
+  font-weight: 900;
+  padding: 2px 10px;
+  border-radius: 10px;
+  font-size: 16px;
+}
+
+.yk-cats {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.yk-cat-btn {
+  border: 2px solid #e4ecf7;
+  background: #ffffff;
+  border-radius: 999px;
+  padding: 8px 16px;
+  font-weight: 800;
+  font-size: 14px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: transform 0.12s, background 0.12s;
+}
+.yk-cat-btn:hover { transform: translateY(-2px); background: #fff9db; }
+.yk-cat-btn.active {
+  background: var(--blue);
+  color: #fff;
+  border-color: var(--blue);
+  box-shadow: 0 4px 0 #0f6fd1;
+}
+
+.yk-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.yk-search {
+  display: flex;
+  align-items: center;
+  background: #edf3fc;
+  border: 2px solid #d5e3f7;
+  border-radius: 999px;
+  padding: 4px 12px;
+}
+.yk-search input {
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: 14px;
+  font-weight: 700;
+  width: 190px;
+}
+.yk-search button {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 16px;
+}
+
+.yk-profile-pill {
+  background: #fff2cc;
+  border: 2px solid var(--yellow);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.yk-lock-btn {
+  width: 44px; height: 44px;
+  border-radius: 50%;
+  border: 2px solid #e0e8f5;
+  background: #ffffff;
+  font-size: 20px;
+  cursor: pointer;
+}
+.yk-lock-btn:hover { background: #ffe8ec; border-color: var(--red); }
+
+.yk-main {
+  max-width: 1380px;
+  margin: 0 auto;
+  padding: 26px 24px 60px;
+}
+
+.yk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 24px;
+}
+.yk-card {
+  background: #ffffff;
+  border-radius: 22px;
+  overflow: hidden;
+  box-shadow: 0 10px 26px rgba(28, 36, 52, 0.08);
+  cursor: pointer;
+  transition: transform 0.15s;
+}
+.yk-card:hover { transform: translateY(-4px); }
+.yk-thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #dce8fa;
+}
+.yk-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.yk-dur {
+  position: absolute; bottom: 10px; right: 10px;
+  background: rgba(28, 36, 52, 0.85); color: #fff;
+  font-weight: 800; font-size: 12px; padding: 3px 9px; border-radius: 999px;
+}
+.yk-card-body { padding: 14px 16px; }
+.yk-card-title { margin: 0 0 6px; font-size: 17px; font-weight: 800; }
+.yk-card-meta { font-size: 13px; color: var(--muted); font-weight: 700; }
+
+/* Kid Watch View */
+.yk-watch-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 24px;
+}
+.yk-player-card {
+  background: #000;
+  border-radius: 24px;
+  overflow: hidden;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22);
+}
+.yk-player-card video { width: 100%; aspect-ratio: 16 / 9; display: block; }
+.yk-watch-controls {
+  background: #ffffff;
+  padding: 16px 20px;
+  border-radius: 20px;
+  margin-top: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.yk-big-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 10px 20px;
+  font-weight: 800;
+  font-size: 15px;
+  cursor: pointer;
+  background: var(--blue);
+  color: #fff;
+  box-shadow: 0 4px 0 #116cc7;
+}
+.yk-big-btn.red { background: var(--red); box-shadow: 0 4px 0 #be1630; }
+.yk-big-btn.green { background: var(--green); box-shadow: 0 4px 0 #219d55; }
+
+.yk-empty {
+  max-width: 680px; margin: 28px auto;
+  background: linear-gradient(135deg, #c81414 0%, #e62117 65%, #f0382e 100%);
+  border-radius: 26px;
+  padding: 28px;
+  text-align: center;
+  box-shadow: 0 22px 52px rgba(230, 33, 23, 0.24);
+}
+.yk-empty-inner {
+  background: #ffffff;
+  border-radius: 20px;
+  padding: 34px 28px;
+  color: #161d29;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.14);
+}
+.yk-btn-black {
+  border: none;
+  border-radius: 6px;
+  padding: 12px 24px;
+  background: #0f0f0f;
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 0.6px;
+  cursor: pointer;
+  text-transform: uppercase;
+  transition: transform 0.12s, background 0.12s;
+}
+.yk-btn-black:hover { background: #262626; transform: translateY(-1px); }
+.yk-age-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.yk-age-card {
+  border: 2px solid #dbe5f3;
+  background: #f8fbff;
+  border-radius: 14px;
+  padding: 10px 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.yk-age-card.selected {
+  border-color: var(--blue);
+  background: #e9f4ff;
+}
+.yk-setup-banner {
+  background: linear-gradient(135deg, #e62117, #ff4757);
+  border-radius: 26px;
+  padding: 18px 24px;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 22px;
+  flex-wrap: wrap;
+  box-shadow: 0 10px 28px rgba(230, 33, 23, 0.22);
+}
+
+/* Parental Modal */
+.modal-backdrop {
+  position: fixed; inset: 0; background: rgba(20, 28, 44, 0.65);
+  display: flex; align-items: center; justify-content: center; z-index: 2000; padding: 16px;
+}
+.yk-modal {
+  width: 520px; max-width: 100%; background: #ffffff;
+  border-radius: 24px; overflow: hidden;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.3);
+}
+.yk-modal-head {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 16px 22px; background: var(--blue); color: #fff;
+}
+.yk-modal-head h2 { margin: 0; font-size: 20px; }
+.yk-close-btn { border: none; background: rgba(255, 255, 255, 0.25); color: #fff; width: 34px; height: 34px; border-radius: 50%; font-size: 20px; cursor: pointer; }
+.yk-modal-body { padding: 20px 22px; display: grid; gap: 12px; max-height: 75vh; overflow-y: auto; }
+.yk-input {
+  width: 100%; padding: 10px 14px; border-radius: 12px;
+  border: 2px solid #dbe5f3; font-size: 14px; font-weight: 700;
+}
+
+.toast-stack { position: fixed; bottom: 20px; left: 20px; z-index: 3000; }
+.toast { background: #1c2434; color: #fff; padding: 10px 16px; border-radius: 12px; font-weight: 700; margin-top: 6px; }
+@media (max-width: 900px) { .yk-watch-layout { grid-template-columns: 1fr; } }

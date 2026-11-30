@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- SEO_HEAD_START -->
+  <title>LarpTube Kids</title>
+  <!-- SEO_HEAD_END -->
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="yk-header">
+    <a href="/" class="yk-logo" id="ykHomeLogo">
+      <svg viewBox="0 0 36 36" width="38" height="38" aria-hidden="true" style="filter:drop-shadow(0 3px 0 rgba(0,0,0,0.16));">
+        <defs>
+          <linearGradient id="ltKidsBadge" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#ff5a36"/>
+            <stop offset="100%" stop-color="#ffb703"/>
+          </linearGradient>
+        </defs>
+        <rect x="2" y="3" width="32" height="30" rx="11" fill="url(#ltKidsBadge)"/>
+        <path d="M14.2 11.8l9.8 6.2-9.8 6.2z" fill="#ffffff"/>
+        <circle cx="27.5" cy="9.5" r="2.6" fill="#fff8d6"/>
+      </svg>
+      <span class="yk-wordmark"><b>LarpTube</b> <span class="kids-badge">KIDS</span></span>
+    </a>
+
+    <nav class="yk-cats" id="ykCatsNav">
+      <button type="button" class="yk-cat-btn active" data-cat="All"><span class="cat-ico">⭐</span><span>Recommended</span></button>
+      <button type="button" class="yk-cat-btn" data-cat="Shows"><span class="cat-ico">🎬</span><span>Shows</span></button>
+      <button type="button" class="yk-cat-btn" data-cat="Music"><span class="cat-ico">🎧</span><span>Music</span></button>
+      <button type="button" class="yk-cat-btn" data-cat="Learning"><span class="cat-ico">💡</span><span>Learning</span></button>
+      <button type="button" class="yk-cat-btn" data-cat="Explore"><span class="cat-ico">🧭</span><span>Explore</span></button>
+    </nav>
+
+    <div class="yk-header-right">
+      <form class="yk-search hidden" id="ykSearchForm">
+        <input type="text" id="ykSearchInput" placeholder="Search kid-safe videos..." />
+        <button type="submit" aria-label="Search">🔍</button>
+      </form>
+      <div class="yk-profile-pill" id="ykProfilePill">
+        <span id="ykProfileEmoji">🦊</span>
+        <span id="ykProfileName">Explorer Kid</span>
+      </div>
+      <button type="button" class="yk-lock-btn" id="ykParentLockBtn" title="Parental Controls">🔒</button>
+    </div>
+  </header>
+
+  <main class="yk-main" id="ykMain"></main>
+
+  <div class="modal-backdrop hidden" id="ykModalBackdrop">
+    <div class="yk-modal" id="ykModalCard">
+      <div class="yk-modal-head">
+        <h2 id="ykModalTitle">Parents Only</h2>
+        <button type="button" class="yk-close-btn" id="ykModalClose">&times;</button>
+      </div>
+      <div class="yk-modal-body" id="ykModalBody"></div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack"></div>
+  <script src="/kids.js"></script>
+</body>
+</html>

@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en" dark>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- SEO_HEAD_START -->
+  <title>LarpTube Studio</title>
+  <!-- SEO_HEAD_END -->
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="studio-header">
+    <div class="header-left">
+      <button class="icon-btn" id="collapseMenuBtn" title="Collapse menu">
+        <svg viewBox="0 0 24 24" class="icon"><path d="M3 6h18v1.5H3V6zm0 5.25h18v1.5H3v-1.5zm0 5.25h18V18H3v-1.5z" fill="currentColor"/></svg>
+      </button>
+      <a href="/" class="studio-logo">
+        <svg viewBox="0 0 36 36" width="30" height="30" aria-hidden="true">
+          <defs>
+            <linearGradient id="ltStudioBadge" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#ff1f5a"/>
+              <stop offset="100%" stop-color="#9333ea"/>
+            </linearGradient>
+          </defs>
+          <polygon points="18,2 32,10 32,26 18,34 4,26 4,10" fill="url(#ltStudioBadge)"/>
+          <polygon points="18,6 28.5,12 28.5,24 18,30 7.5,24 7.5,12" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="1.4"/>
+          <path d="M14.5 12.2l10.2 5.8-10.2 5.8z" fill="#ffffff"/>
+        </svg>
+        <span>LT <span style="color:#ff5277;">Studio</span></span>
+      </a>
+    </div>
+
+    <div class="header-center">
+      <div class="studio-search">
+        <span class="muted">🔍</span>
+        <input type="text" id="studioSearchInput" placeholder="Search across your channel" />
+      </div>
+    </div>
+
+    <div class="header-right">
+      <a class="pill-btn" id="backToLarpTubeLink" href="http://localhost:3000" title="Open LarpTube">📺 LarpTube</a>
+      <button type="button" class="icon-btn" id="studioHelpBtn" title="Help">?</button>
+      <div class="dropdown-anchor">
+        <button type="button" class="create-outline-pill" id="studioCreateBtn">🎥 Create</button>
+        <div class="menu-popover hidden" id="studioCreateMenu">
+          <button type="button" class="menu-item" data-act="upload">⬆ <span>Upload video</span></button>
+          <button type="button" class="menu-item" data-act="short">⚡ <span>Upload Short</span></button>
+          <button type="button" class="menu-item" data-act="live">📡 <span>Go live</span></button>
+          <button type="button" class="menu-item" data-act="post">📝 <span>Create post</span></button>
+          <button type="button" class="menu-item" data-act="playlist">📚 <span>New playlist</span></button>
+        </div>
+      </div>
+      <button type="button" class="avatar-btn" id="studioAvatarBtn" title="Switch channel">L</button>
+    </div>
+  </header>
+
+  <div class="studio-shell" id="studioShell">
+    <aside class="studio-sidebar" id="studioSidebar">
+      <div class="sidebar-channel-card" id="sidebarChannelCard"></div>
+      <nav class="sidebar-nav">
+        <button type="button" class="s-nav-item active" data-tab="dashboard">🏠 <span>Dashboard</span></button>
+        <button type="button" class="s-nav-item" data-tab="content">🎬 <span>Content</span></button>
+        <button type="button" class="s-nav-item" data-tab="analytics">📊 <span>Analytics</span></button>
+        <button type="button" class="s-nav-item" data-tab="community">💬 <span>Community</span></button>
+        <button type="button" class="s-nav-item" data-tab="subtitles">📝 <span>Subtitles</span></button>
+        <button type="button" class="s-nav-item" data-tab="copyright">©️ <span>Content detection</span></button>
+        <button type="button" class="s-nav-item" data-tab="earn">💲 <span>Earn</span></button>
+        <button type="button" class="s-nav-item" data-tab="customization">🪄 <span>Customization</span></button>
+        <button type="button" class="s-nav-item" data-tab="audio">🎵 <span>Audio library</span></button>
+      </nav>
+      <div class="sidebar-bottom">
+        <button type="button" class="s-nav-item" id="openStudioSettingsBtn">⚙ <span>Settings</span></button>
+        <button type="button" class="s-nav-item" id="switchChannelSideBtn">🔄 <span>Switch channel</span></button>
+      </div>
+    </aside>
+
+    <main class="studio-main" id="studioMain"></main>
+  </div>
+
+  <!-- Studio Generic Modal -->
+  <div class="modal-backdrop hidden" id="modalBackdrop">
+    <div class="modal-card" id="modalCard">
+      <div class="modal-header">
+        <h3 id="modalTitle">Modal</h3>
+        <button type="button" class="icon-btn" id="modalCloseBtn">&times;</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <!-- 4-Step YouTube-Style Upload Wizard Modal -->
+  <div class="modal-backdrop hidden" id="uploadWizardBackdrop">
+    <div class="upload-wizard-card" id="uploadWizardCard"></div>
+  </div>
+
+  <!-- Studio Settings Modal (Exact 6-Tab Structure) -->
+  <div class="modal-backdrop hidden" id="settingsModalBackdrop">
+    <div class="settings-modal-card" id="settingsModalCard"></div>
+  </div>
+
+  <div class="toast-stack" id="toastStack"></div>
+  <script src="/studio.js"></script>
+</body>
+</html>

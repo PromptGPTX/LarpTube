@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en" dark>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- SEO_HEAD_START -->
+  <title>LarpTube Music</title>
+  <!-- SEO_HEAD_END -->
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="ambient-glow"></div>
+  <header class="ym-header">
+    <div class="ym-header-left">
+      <button class="icon-btn" id="ymGuideBtn" title="Toggle sidebar">
+        <svg viewBox="0 0 24 24" class="icon"><path d="M3 6h18v1.5H3V6zm0 5.25h18v1.5H3v-1.5zm0 5.25h18V18H3v-1.5z" fill="currentColor"/></svg>
+      </button>
+      <a href="/" class="ym-logo">
+        <span class="ym-play-circle">
+          <svg viewBox="0 0 36 36" width="30" height="30" aria-hidden="true">
+            <defs>
+              <linearGradient id="ltMusicBadge" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#ff2e63"/>
+                <stop offset="100%" stop-color="#6d28d9"/>
+              </linearGradient>
+            </defs>
+            <circle cx="18" cy="18" r="16" fill="url(#ltMusicBadge)"/>
+            <circle cx="18" cy="18" r="11.2" fill="none" stroke="#ffffff" stroke-opacity="0.4" stroke-width="1.5"/>
+            <path d="M15.2 12.2v9.4a2.9 2.9 0 1 1-1.9-2.7V11l9.5-2v8.8a2.9 2.9 0 1 1-1.9-2.7v-4.2l-5.7 1.3z" fill="#ffffff"/>
+          </svg>
+        </span>
+        <span>LT <span style="color:#ff5277;">Music</span></span>
+      </a>
+    </div>
+
+    <div class="ym-header-center">
+      <form class="ym-search" id="ymSearchForm">
+        <span class="muted">🔍</span>
+        <input type="text" id="ymSearchInput" placeholder="Search songs, albums, artists, podcasts" />
+      </form>
+    </div>
+
+    <div class="ym-header-right">
+      <a class="pill-btn" id="ymUploadLink" href="http://localhost:3003" target="_blank">+ Upload Music</a>
+      <a class="pill-btn" id="ymMainLink" href="http://localhost:3000">LarpTube</a>
+      <div class="avatar-btn" id="ymAvatar">M</div>
+    </div>
+  </header>
+
+  <div class="ym-shell" id="ymShell">
+    <aside class="ym-sidebar">
+      <div class="ym-nav-group">
+        <button type="button" class="ym-nav active" data-ym-tab="home">🏠 <span>Home</span></button>
+        <button type="button" class="ym-nav" data-ym-tab="samples">⚡ <span>Samples</span></button>
+        <button type="button" class="ym-nav" data-ym-tab="explore">🧭 <span>Explore</span></button>
+        <button type="button" class="ym-nav" data-ym-tab="library">🎵 <span>Library</span></button>
+      </div>
+      <div class="ym-divider"></div>
+      <div style="padding:10px 14px;">
+        <button type="button" class="pill-btn" id="ymNewPlaylistBtn" style="width:100%;justify-content:center;">+ New playlist</button>
+      </div>
+      <div id="ymSidebarPlaylists" class="ym-playlists-list"></div>
+    </aside>
+
+    <main class="ym-main" id="ymMain"></main>
+  </div>
+
+  <!-- Full Now Playing Split View Overlay -->
+  <div class="ym-player-overlay hidden" id="ymPlayerOverlay">
+    <div class="ym-player-split">
+      <div class="ym-player-stage-col">
+        <div class="song-video-toggle">
+          <button type="button" class="sv-btn active" id="svSongBtn">Song</button>
+          <button type="button" class="sv-btn" id="svVideoBtn">Video</button>
+        </div>
+        <div class="ym-media-box">
+          <img id="npCoverArt" alt="" />
+          <video id="npVideoEl" class="hidden" playsinline></video>
+        </div>
+        <div style="text-align:center;margin-top:14px;">
+          <h2 id="npTitle" style="margin:0 0 4px;">Track</h2>
+          <div id="npArtist" class="muted">Artist</div>
+        </div>
+      </div>
+
+      <div class="ym-player-queue-col">
+        <div class="ym-q-tabs">
+          <button type="button" class="ym-q-tab active" data-qtab="upnext">UP NEXT</button>
+          <button type="button" class="ym-q-tab" data-qtab="lyrics">LYRICS</button>
+          <button type="button" class="ym-q-tab" data-qtab="related">RELATED</button>
+        </div>
+        <div class="ym-q-body" id="ymQueueBody"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Persistent Bottom Music Bar -->
+  <footer class="ym-bottom-bar hidden" id="ymBottomBar">
+    <input type="range" id="ymSeekRange" class="ym-top-scrubber" min="0" max="100" value="0" />
+    <div class="ym-bar-left">
+      <button type="button" class="icon-btn" id="ymPrevBtn">⏮</button>
+      <button type="button" class="ym-play-btn" id="ymPlayBtn">▶</button>
+      <button type="button" class="icon-btn" id="ymNextBtn">⏭</button>
+      <span id="ymTimeLabel" class="muted" style="font-size:12px;margin-left:8px;">0:00 / 0:00</span>
+    </div>
+
+    <div class="ym-bar-center" id="ymExpandTrigger" style="cursor:pointer;">
+      <img id="ymBarThumb" alt="" />
+      <div>
+        <div id="ymBarTitle" style="font-weight:600;font-size:14px;">Title</div>
+        <div id="ymBarArtist" class="muted" style="font-size:12px;">Artist</div>
+      </div>
+      <button type="button" class="icon-btn" id="ymLikeBtn" title="Like">👍</button>
+      <button type="button" class="icon-btn" id="ymDislikeBtn" title="Dislike">👎</button>
+    </div>
+
+    <div class="ym-bar-right">
+      <button type="button" class="icon-btn" id="ymLoopBtn" title="Repeat">🔁</button>
+      <button type="button" class="icon-btn" id="ymShuffleBtn" title="Shuffle">🔀</button>
+      <input type="range" id="ymVolumeRange" min="0" max="1" step="0.05" value="1" style="width:74px;accent-color:#fff;" />
+      <button type="button" class="icon-btn" id="ymExpandBtn" title="Expand / Collapse Now Playing">▲</button>
+    </div>
+  </footer>
+
+  <div class="toast-stack" id="toastStack"></div>
+  <script src="/music.js"></script>
+</body>
+</html>
