@@ -19,16 +19,22 @@ Key environment variables inside `.env`:
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
+| `SITE_NAME`, `SITE_SHORT_NAME` | `LarpTube`, `LT` | Customize platform branding across UI and portals |
 | `PORT_MAIN`, `PORT_KIDS`, `PORT_MUSIC`, `PORT_STUDIO` | `3000`–`3003` | Standalone ports for the 4 apps |
+| `COOKIE_DOMAIN` | *(empty)* | Set `.example.com` when hosting the 4 apps on subdomains behind HTTPS |
+| `YTDLP_PATH` | *(auto)* | Optional path to `yt-dlp` binary for Studio URL imports |
 | `LARPTUBE_API_ENABLED` | `true` | Enable or disable `/api/v1/*` routes globally |
 | `LARPTUBE_API_REQUIRE_KEY` | `false` | If `true`, even `GET` reads under `/api/v1` require an API key (`POST` writes always require a key) |
 | `LARPTUBE_API_KEYS` | *(empty)* | Optional comma-separated static keys for scripts/CI (e.g., `lt_env_secret1,lt_env_secret2`) |
 | `LARPTUBE_API_RATE_LIMIT` | `120` | Default max requests per minute per API key or IP |
+| `LARPTUBE_WEBHOOK_URL`, `LARPTUBE_WEBHOOK_SECRET` | *(empty)* | Optional HMAC-SHA256 webhook destination for uploads, comments & strikes |
+| `OFFICIAL_CHANNEL_PAGE_LINK` | *(empty)* | Secret admin path (e.g. `/admin-portal`) enabling the 5-step Official Channel gate |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | *(empty)* | Optional SMTP credentials for emailing 6-digit Official Channel OTP codes |
 | `GOOGLE_AUTH_ENABLED` | `true` | Enables `/api/auth/google` when Client ID & Secret are set |
 | `GOOGLE_CLIENT_ID` | *(empty)* | Google Cloud OAuth 2.0 Client ID |
 | `GOOGLE_CLIENT_SECRET` | *(empty)* | Google Cloud OAuth 2.0 Client Secret |
 | `GOOGLE_REDIRECT_URI` | `http://localhost:3000/api/auth/google/callback` | Must match Google Cloud Console Authorized redirect URI |
-| `AUTH_SESSION_SECRET` | *(auto in dev)* | Strong random hex string signing session cookies in production |
+| `AUTH_SESSION_SECRET` | *(persisted file)* | Strong random hex string signing session cookies in production |
 | `YOUTUBE_API_KEY` | *(empty)* | Optional Google YouTube Data API v3 key for `/api/v1/external/youtube` |
 
 Restart `node server.js` after editing `.env` so changes take effect.
@@ -59,6 +65,7 @@ Pass keys via **`x-api-key: lt_live_...`** or **`Authorization: Bearer lt_live_.
 | `GET /api/v1/channels` | `read` | All channels ordered by subscribers |
 | `GET /api/v1/channels/:id` | `read` | Channel profile by ID or `@handle` + public videos |
 | `GET /api/v1/search?q=tutorial` | `read` | Ranked tokenized search across videos & channels |
+| `POST /api/v1/videos/:id/view` | `read` | Watch-heartbeat ledger supporting 3% threshold views |
 | `POST /api/v1/comments` | `write` *(key required)* | Post a comment to a public video (`{ videoId, content }`) |
 | `GET /api/v1/external/youtube?q=lofi` | `read` | Query Google YouTube Data API v3 (requires `YOUTUBE_API_KEY`) |
 
@@ -136,3 +143,21 @@ console.log(videos);
    ```bash
    curl "http://localhost:3000/api/v1/external/youtube?videoId=dQw4w9WgXcQ"
    ```
+
+---
+
+## 5. Official Channel Secret 5-Step Admin Gate
+
+To manage a verified platform-level **Official Channel** (`LT_OFFICIAL_MAIN`) securely from `.env`:
+
+1. Set these variables in `.env` (never commit `.env`):
+   ```env
+   OFFICIAL_CHANNEL_PAGE_LINK=/secret-official-portal
+   OFFICIAL_CHANNEL_EMAIL=admin@example.com
+   OFFICIAL_CHANNEL_USERNAME=LarpTube
+   OFFICIAL_CHANNEL_PASSWORD=<your-strong-password>
+   OFFICIAL_CHANNEL_SECRET_WORD=<your-secret-word>
+   ```
+2. *(Optional)* Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` so Step 4 emails your 6-digit OTP code. When SMTP is blank, the code is logged to the server console and written locally inside `data/.official_otp` (`chmod 600`, never exposed over HTTP).
+3. Restart `node server.js` and visit `http://localhost:3000<OFFICIAL_CHANNEL_PAGE_LINK>`.
+4. Complete the 5 sequential checks in order (**Email -> Username -> Password -> 6-digit Code -> Secret Word**) to receive an HTTP-only signed admin session cookie with full Official Channel & Studio access.

@@ -1,9 +1,17 @@
 const express = require('express');
-const { db, getSettings, safeParseJson } = require('../db');
+const { db, safeParseJson } = require('../db');
 const { formatVideo } = require('../serializers');
+const { resolveViewerContext } = require('../viewer');
+const { safeTimingEqual } = require('../tokens');
 const { loadRankingContext, scoreFeedVideo, scoreSearchMatch } = require('../algorithm');
 
 const router = express.Router();
+
+function checkParentPin(req, cur) {
+  if (!cur?.parent_pin) return true;
+  const candidate = String(req.body?.pin ?? req.headers['x-kids-pin'] ?? '');
+  return safeTimingEqual(candidate, cur.parent_pin);
+}
 
 function getControls() {
   const row = db.prepare('SELECT * FROM kids_controls WHERE id = 1').get();
@@ -43,10 +51,13 @@ router.get('/kids/feed', (req, res) => {
     return res.status(403).json({ error: 'Search is disabled by Parental Controls on LarpTube Kids.' });
   }
 
-  const ctx = loadRankingContext(getSettings().active_channel_id || '');
+  const viewer = resolveViewerContext(req);
+  const ctx = loadRankingContext(viewer.activeChannelId || '');
   const rawRows = db.prepare(`
     SELECT * FROM videos
-    WHERE visibility = 'public' AND (made_for_kids = 1 OR content_kind = 'kids' OR kids_age_group != '')
+    WHERE visibility = 'public'
+      AND COALESCE(copyright_status, 'none') != 'strike'
+      AND (made_for_kids = 1 OR content_kind = 'kids' OR kids_age_group != '')
   `).all();
   rawRows.sort((a, b) => scoreFeedVideo(b, chMap.get(b.channel_id), ctx, 'recommended') - scoreFeedVideo(a, chMap.get(a.channel_id), ctx, 'recommended'));
   let videos = rawRows.map((r) => formatVideo(r, chMap.get(r.channel_id)));
@@ -87,6 +98,10 @@ router.get('/kids/profiles', (_req, res) => {
 });
 
 router.post('/kids/profiles', (req, res) => {
+  const cur = db.prepare('SELECT * FROM kids_controls WHERE id = 1').get();
+  if (!checkParentPin(req, cur)) {
+    return res.status(403).json({ error: 'Incorrect parent PIN' });
+  }
   const name = String(req.body.name || '').trim();
   if (!name) return res.status(400).json({ error: 'Profile name is required' });
   const id = `kid_${Date.now().toString(36)}`;
@@ -99,24 +114,35 @@ router.post('/kids/profiles', (req, res) => {
     ageGroup,
     Date.now()
   );
-  db.prepare('UPDATE kids_controls SET active_profile_id = ? WHERE id = 1').run(id);
+  if (req.body.activate !== false) {
+    db.prepare('UPDATE kids_controls SET active_profile_id = ? WHERE id = 1').run(id);
+  }
   res.status(201).json({ profile: db.prepare('SELECT * FROM kids_profiles WHERE id = ?').get(id), controls: getControls() });
 });
 
 router.put('/kids/profiles/:id', (req, res) => {
+  const cur = db.prepare('SELECT * FROM kids_controls WHERE id = 1').get();
+  if (!checkParentPin(req, cur)) {
+    return res.status(403).json({ error: 'Incorrect parent PIN' });
+  }
   const p = db.prepare('SELECT * FROM kids_profiles WHERE id = ?').get(req.params.id);
   if (!p) return res.status(404).json({ error: 'Profile not found' });
+  const ageGroup = ['preschool', 'younger', 'older', 'approved_only'].includes(req.body.ageGroup) ? req.body.ageGroup : p.age_group;
   db.prepare('UPDATE kids_profiles SET name = ?, avatar_emoji = ?, avatar_color = ?, age_group = ? WHERE id = ?').run(
     String(req.body.name || p.name),
     String(req.body.avatarEmoji || p.avatar_emoji),
     String(req.body.avatarColor || p.avatar_color),
-    String(req.body.ageGroup || p.age_group),
+    ageGroup,
     req.params.id
   );
   res.json({ profile: db.prepare('SELECT * FROM kids_profiles WHERE id = ?').get(req.params.id), controls: getControls() });
 });
 
 router.delete('/kids/profiles/:id', (req, res) => {
+  const cur = db.prepare('SELECT * FROM kids_controls WHERE id = 1').get();
+  if (!checkParentPin(req, cur)) {
+    return res.status(403).json({ error: 'Incorrect parent PIN' });
+  }
   const count = db.prepare('SELECT COUNT(*) AS c FROM kids_profiles').get().c;
   if (count <= 1) return res.status(400).json({ error: 'Must keep at least one kid profile' });
   db.prepare('DELETE FROM kids_profiles WHERE id = ?').run(req.params.id);
@@ -131,17 +157,17 @@ router.get('/kids/controls', (_req, res) => {
 
 router.put('/kids/controls', (req, res) => {
   const cur = db.prepare('SELECT * FROM kids_controls WHERE id = 1').get();
-  if (cur.parent_pin && req.body.pin !== cur.parent_pin) {
+  if (!checkParentPin(req, cur)) {
     return res.status(403).json({ error: 'Incorrect parent PIN' });
   }
 
   const nextProfile = req.body.activeProfileId ?? cur.active_profile_id;
   const nextSearch = req.body.searchEnabled !== undefined ? (req.body.searchEnabled ? 1 : 0) : cur.search_enabled;
-  const nextTimerMin = req.body.timerMinutes !== undefined ? Number(req.body.timerMinutes) : cur.timer_minutes;
+  const nextTimerMin = req.body.timerMinutes !== undefined ? Math.max(0, Number(req.body.timerMinutes) || 0) : cur.timer_minutes;
   const nextTimerStart = req.body.timerMinutes !== undefined
-    ? (Number(req.body.timerMinutes) > 0 ? Date.now() : 0)
+    ? (nextTimerMin > 0 ? Date.now() : 0)
     : cur.timer_started_at;
-  const nextPin = req.body.newPin !== undefined ? String(req.body.newPin) : cur.parent_pin;
+  const nextPin = req.body.clearPin ? '' : (req.body.newPin !== undefined ? String(req.body.newPin) : cur.parent_pin);
   const approved = req.body.approvedVideoIds !== undefined ? JSON.stringify(req.body.approvedVideoIds) : cur.approved_video_ids_json;
   const blockedV = req.body.blockedVideoIds !== undefined ? JSON.stringify(req.body.blockedVideoIds) : cur.blocked_video_ids_json;
   const blockedC = req.body.blockedChannelIds !== undefined ? JSON.stringify(req.body.blockedChannelIds) : cur.blocked_channel_ids_json;

@@ -1,5 +1,6 @@
 const { DEFAULT_STUDIO_SETTINGS, safeParseJson } = require('./db');
 const { analyzeVideoSeo } = require('./algorithm');
+const { sanitizeExternalHttpUrl } = require('./uploadGuard');
 
 function formatCompactCount(num = 0) {
   const n = Number(num || 0);
@@ -60,10 +61,14 @@ function formatChannel(row) {
     banner: row.banner || '',
     watermark: row.watermark || '',
     watermarkTiming: row.watermark_timing || 'entire',
+    watermarkStartSeconds: Number(row.watermark_start_seconds ?? 5),
+    isOfficial: Boolean(row.is_official),
     bio: row.bio || '',
     country: row.country || 'Global',
     contactEmail: row.contact_email || '',
-    links: safeParseJson(row.links_json, []),
+    links: safeParseJson(row.links_json, [])
+      .map((l) => ({ title: String(l?.title || ''), url: sanitizeExternalHttpUrl(l?.url || '') }))
+      .filter((l) => l.url),
     featuredVideoId: row.featured_video_id || '',
     returningVideoId: row.returning_video_id || '',
     layout: safeParseJson(row.layout_json, {
@@ -98,6 +103,7 @@ function formatVideo(row, channelRow) {
     thumbnail: row.thumbnail_url || '',
     thumbnailCandidates: safeParseJson(row.thumbnail_candidates_json, []),
     thumbnailAB: safeParseJson(row.thumbnail_ab_json, []),
+    qualities: safeParseJson(row.qualities_json, {}),
     duration: row.content_kind === 'live' ? 'LIVE' : (row.duration || '0:00'),
     durationSeconds: Number(row.duration_seconds || 0),
     category: row.category || 'People & Blogs',

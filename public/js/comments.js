@@ -14,8 +14,12 @@ window.YTApp = window.YTApp || {};
         showToast(`Blocked "${file.name}": Video files are NOT allowed in comments! Only images & GIFs (.gif, .png, .jpg, .webp, etc.) are permitted.`, 'error');
         continue;
       }
-      if (!mime.startsWith('image/') && !/\.(gif|png|jpe?g|webp|bmp|avif|ico|tiff?|svg|apng)$/i.test(name)) {
-        showToast(`Unsupported file "${file.name}": Only image and GIF files are allowed in comments.`, 'error');
+      if (!mime.startsWith('image/') && !/\.(gif|png|jpe?g|webp|bmp|avif|ico|tiff?|apng)$/i.test(name)) {
+        showToast(`Unsupported file "${file.name}": Only safe raster images & GIFs (.gif, .png, .jpg, .webp, etc.) are allowed.`, 'error');
+        continue;
+      }
+      if (/svg/i.test(mime) || /\.svgz?$/i.test(name)) {
+        showToast(`Blocked "${file.name}": SVG images are disabled for security.`, 'error');
         continue;
       }
       valid.push(file);
@@ -43,6 +47,9 @@ window.YTApp = window.YTApp || {};
       ...(customEmojis || []).map((e) => e.symbol || e.code).filter(Boolean)
     ];
 
+    const activeCh = (window.YTApp.state?.channels || []).find((c) => c.id === window.YTApp.state?.settings?.active_channel_id);
+    const composerAvatarHtml = avatarHtml(activeCh?.avatar || '', activeCh?.name || 'Y', 'channel-avatar-sm');
+
     container.innerHTML = `
       <div class="comments-section">
         <div class="comments-header">
@@ -54,7 +61,7 @@ window.YTApp = window.YTApp || {};
         </div>
 
         <div class="comment-composer">
-          <div class="channel-avatar-sm">Y</div>
+          ${composerAvatarHtml}
           <div class="composer-body">
             <div class="composer-dropzone" id="commentDropzone">
               <textarea class="composer-input" id="commentInput" rows="${compact ? 2 : 1}" placeholder="Add a comment... (Attach or paste .gif, .png, .jpg images — videos blocked)"></textarea>
@@ -208,7 +215,7 @@ window.YTApp = window.YTApp || {};
       }
       submitBtn.disabled = true;
       try {
-        await API.post('/api/comments', {
+        const res = await API.post('/api/comments', {
           targetType,
           targetId,
           parentId: replyToId,
@@ -222,7 +229,7 @@ window.YTApp = window.YTApp || {};
         inputEl.placeholder = 'Add a comment... (Attach or paste .gif, .png, .jpg images — videos blocked)';
         renderPreviews();
         cancelBtn.classList.add('hidden');
-        showToast('Comment posted!', 'success');
+        showToast(res.heldForReview ? 'Comment submitted — held for creator review.' : 'Comment posted!', 'success');
         await loadComments();
       } catch (err) {
         showToast(err.message, 'error');
@@ -236,7 +243,7 @@ window.YTApp = window.YTApp || {};
       loadComments();
     });
 
-    function renderCommentNode(c, isReply = false) {
+    function renderCommentNode(c, isReply = false, canModerate = false) {
       const atts = (c.attachments || []).map((a) => `
         <img class="comment-att-img" src="${esc(a.url)}" alt="${esc(a.name || 'Comment image')}" loading="lazy" data-lightbox="${esc(a.url)}" />
       `).join('');
@@ -246,6 +253,7 @@ window.YTApp = window.YTApp || {};
           ${avatarHtml(c.authorAvatar, c.authorName, 'channel-avatar-sm')}
           <div class="comment-content-col">
             ${c.pinned ? '<div class="pinned-tag">📌 Pinned by creator</div>' : ''}
+            ${c.status === 'held' ? '<div class="pinned-tag" style="color:#f5c518;">⏳ Held for review</div>' : ''}
             <div class="comment-author-line">
               <span class="comment-author">${esc(c.authorName)}</span>
               ${c.authorBadge ? `<span class="comment-badge">${esc(c.authorBadge)}</span>` : ''}
@@ -255,18 +263,19 @@ window.YTApp = window.YTApp || {};
             ${c.content ? `<div class="comment-text">${esc(c.content)}</div>` : ''}
             ${atts ? `<div class="comment-attachments">${atts}</div>` : ''}
             <div class="comment-actions">
-              <button type="button" data-action="like" data-id="${esc(c.id)}">👍 ${esc(c.likesText || c.likes || 0)}</button>
-              <button type="button" data-action="dislike" data-id="${esc(c.id)}">👎</button>
+              <button type="button" class="${c.userReaction === 'like' ? 'active' : ''}" data-action="like" data-id="${esc(c.id)}">👍 ${esc(c.likesText || c.likes || 0)}</button>
+              <button type="button" class="${c.userReaction === 'dislike' ? 'active' : ''}" data-action="dislike" data-id="${esc(c.id)}">👎</button>
               ${!isReply ? `<button type="button" data-action="reply" data-id="${esc(c.id)}" data-author="${esc(c.authorName)}">Reply</button>` : ''}
-              ${c.isLocal ? `
+              ${canModerate && c.status === 'held' ? `<button type="button" data-action="approve" data-id="${esc(c.id)}" style="color:#4ce369;">✓ Approve</button>` : ''}
+              ${canModerate ? `
                 <button type="button" data-action="heart" data-id="${esc(c.id)}">${c.hearted ? '💔 Unheart' : '❤️ Heart'}</button>
                 ${!isReply ? `<button type="button" data-action="pin" data-id="${esc(c.id)}">${c.pinned ? 'Unpin' : '📌 Pin'}</button>` : ''}
-                <button type="button" data-action="delete" data-id="${esc(c.id)}">🗑 Delete</button>
               ` : ''}
+              ${canModerate || (c.authorChannelId && c.authorChannelId === (window.YTApp.state?.settings?.active_channel_id || '')) ? `<button type="button" data-action="delete" data-id="${esc(c.id)}">🗑 Delete</button>` : ''}
             </div>
             ${c.replies?.length ? `
               <div class="comment-replies">
-                ${c.replies.map((r) => renderCommentNode(r, true)).join('')}
+                ${c.replies.map((r) => renderCommentNode(r, true, canModerate)).join('')}
               </div>
             ` : ''}
           </div>
@@ -276,14 +285,15 @@ window.YTApp = window.YTApp || {};
 
     async function loadComments() {
       try {
-        const res = await API.get(`/api/comments/${encodeURIComponent(targetType)}/${encodeURIComponent(targetId)}?sort=${sort}`);
+        const res = await API.get(`/api/comments/${encodeURIComponent(targetType)}/${encodeURIComponent(targetId)}?sort=${sort}&includeHeld=1`);
         const comments = res.comments || [];
-        headingEl.textContent = `${comments.length} Comment${comments.length === 1 ? '' : 's'}`;
+        const count = Number(res.totalCount ?? comments.length);
+        headingEl.textContent = `${count} Comment${count === 1 ? '' : 's'}`;
         if (comments.length === 0) {
           listEl.innerHTML = `<div class="muted" style="padding:12px 0;">No comments yet. Be the first to comment with text, images, or GIFs!</div>`;
           return;
         }
-        listEl.innerHTML = comments.map((c) => renderCommentNode(c)).join('');
+        listEl.innerHTML = comments.map((c) => renderCommentNode(c, false, Boolean(res.canModerate))).join('');
 
         listEl.querySelectorAll('[data-lightbox]').forEach((img) => {
           img.addEventListener('click', () => openLightbox(img.dataset.lightbox));
@@ -300,18 +310,22 @@ window.YTApp = window.YTApp || {};
               cancelBtn.classList.remove('hidden');
               return;
             }
-            if (action === 'like' || action === 'dislike') {
-              await API.post(`/api/comments/${encodeURIComponent(id)}/react`, { reaction: action });
+            try {
+              if (action === 'like' || action === 'dislike') {
+                await API.post(`/api/comments/${encodeURIComponent(id)}/react`, { reaction: action });
+              } else if (action === 'heart') {
+                await API.post(`/api/comments/${encodeURIComponent(id)}/heart`, {});
+              } else if (action === 'pin') {
+                await API.post(`/api/comments/${encodeURIComponent(id)}/pin`, {});
+              } else if (action === 'approve') {
+                await API.post(`/api/comments/${encodeURIComponent(id)}/approve`, {});
+                showToast('Comment approved!', 'success');
+              } else if (action === 'delete') {
+                await API.del(`/api/comments/${encodeURIComponent(id)}`);
+              }
               await loadComments();
-            } else if (action === 'heart') {
-              await API.post(`/api/comments/${encodeURIComponent(id)}/heart`, {});
-              await loadComments();
-            } else if (action === 'pin') {
-              await API.post(`/api/comments/${encodeURIComponent(id)}/pin`, {});
-              await loadComments();
-            } else if (action === 'delete') {
-              await API.del(`/api/comments/${encodeURIComponent(id)}`);
-              await loadComments();
+            } catch (err) {
+              showToast(err.message, 'error');
             }
           });
         });

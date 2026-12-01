@@ -25,6 +25,11 @@ if %NODE_MAJ% LSS 22 (
   pause
   exit /b 1
 )
+if %NODE_MAJ% EQU 22 if %NODE_MIN% LSS 5 (
+  echo [ERROR] Node.js v%NODE_MAJ%.%NODE_MIN% detected. LarpTube requires Node.js 22.5+ for node:sqlite.
+  pause
+  exit /b 1
+)
 
 if not exist ".env" (
   if exist ".env.example" (

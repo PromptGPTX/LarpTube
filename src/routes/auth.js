@@ -1,59 +1,11 @@
 const express = require('express');
 const crypto = require('node:crypto');
-const { db, getSettings, updateSettings } = require('../db');
+const { db, DEFAULT_STUDIO_SETTINGS, getViewerSettings, updateViewerSettings } = require('../db');
 const { getRuntimeConfig } = require('../env');
-const { DEFAULT_STUDIO_SETTINGS } = require('../db');
+const { signToken, verifyToken, parseCookies } = require('../tokens');
+const { resolveViewerContext } = require('../viewer');
 
 const router = express.Router();
-
-function base64UrlEncode(bufOrStr) {
-  return Buffer.from(bufOrStr)
-    .toString('base64')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-}
-
-function base64UrlDecode(str) {
-  let b64 = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
-  while (b64.length % 4) b64 += '=';
-  return Buffer.from(b64, 'base64').toString('utf8');
-}
-
-function signToken(payload, secret) {
-  const data = base64UrlEncode(JSON.stringify(payload));
-  const sig = base64UrlEncode(crypto.createHmac('sha256', secret).update(data).digest());
-  return `${data}.${sig}`;
-}
-
-function verifyToken(token, secret) {
-  const parts = String(token || '').split('.');
-  if (parts.length !== 2) return null;
-  const [data, sig] = parts;
-  const expected = base64UrlEncode(crypto.createHmac('sha256', secret).update(data).digest());
-  const a = Buffer.from(sig);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-  try {
-    return JSON.parse(base64UrlDecode(data));
-  } catch {
-    return null;
-  }
-}
-
-function parseCookies(header = '') {
-  const out = {};
-  for (const seg of String(header).split(';')) {
-    const idx = seg.indexOf('=');
-    if (idx <= 0) continue;
-    const k = seg.slice(0, idx).trim();
-    const v = seg.slice(idx + 1).trim();
-    if (k) {
-      try { out[k] = decodeURIComponent(v); } catch { out[k] = v; }
-    }
-  }
-  return out;
-}
 
 function resolveReturnBase(req, fromApp = 'main') {
   const cfg = getRuntimeConfig();
@@ -68,10 +20,20 @@ function resolveReturnBase(req, fromApp = 'main') {
   return map[fromApp] || map.main;
 }
 
+function buildSessionCookieAttr(name, value, maxAgeSec, req) {
+  const cookieDomain = (process.env.COOKIE_DOMAIN || '').trim();
+  const isHttps = req?.secure || String(req?.headers?.['x-forwarded-proto'] || '').includes('https');
+  const parts = [`${name}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${maxAgeSec}`];
+  if (cookieDomain) parts.push(`Domain=${cookieDomain}`);
+  if (isHttps) parts.push('Secure');
+  return parts.join('; ');
+}
+
 function ensureChannelForGoogleUser(profile) {
   const sub = String(profile.id || profile.sub || '');
   const now = Date.now();
   const existingUser = db.prepare("SELECT * FROM users_auth WHERE provider = 'google' AND provider_sub = ?").get(sub);
+  const userId = existingUser?.id || `usr_g_${crypto.createHash('sha1').update(sub).digest('hex').slice(0, 12)}`;
 
   let channelId = existingUser?.linked_channel_id || '';
   if (channelId && !db.prepare('SELECT id FROM channels WHERE id = ?').get(channelId)) {
@@ -80,7 +42,7 @@ function ensureChannelForGoogleUser(profile) {
 
   if (!channelId) {
     const cleanName = String(profile.name || profile.email?.split('@')[0] || 'Google Creator').trim().slice(0, 60);
-    let baseSlug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 20) || 'creator';
+    const baseSlug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 20) || 'creator';
     let handle = `@${baseSlug}`;
     let suffix = 1;
     while (db.prepare('SELECT 1 FROM channels WHERE LOWER(handle) = LOWER(?)').get(handle)) {
@@ -93,8 +55,8 @@ function ensureChannelForGoogleUser(profile) {
         INSERT INTO channels (
           id, name, handle, avatar, bio, country, links_json, layout_json,
           membership_tiers_json, custom_emojis_json, studio_settings_json,
-          subscribers_count, base_subscribers_count, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, 'Global', '[]', ?, ?, ?, ?, 0, 0, ?, ?)
+          subscribers_count, base_subscribers_count, owner_user_id, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 'Global', '[]', ?, ?, ?, ?, 0, 0, ?, ?, ?)
       `).run(
         channelId,
         cleanName,
@@ -123,13 +85,15 @@ function ensureChannelForGoogleUser(profile) {
           { code: ':star:', label: 'Star', symbol: '⭐' }
         ]),
         JSON.stringify(DEFAULT_STUDIO_SETTINGS),
+        userId,
         now,
         now
       );
+    } else {
+      db.prepare("UPDATE channels SET owner_user_id = COALESCE(NULLIF(owner_user_id, ''), ?) WHERE id = ?").run(userId, channelId);
     }
   }
 
-  const userId = existingUser?.id || `usr_g_${crypto.createHash('sha1').update(sub).digest('hex').slice(0, 12)}`;
   db.prepare(`
     INSERT INTO users_auth (id, provider, provider_sub, email, name, avatar, linked_channel_id, created_at, last_login_at)
     VALUES (?, 'google', ?, ?, ?, ?, ?, ?, ?)
@@ -150,7 +114,8 @@ function ensureChannelForGoogleUser(profile) {
     now
   );
 
-  updateSettings({ active_channel_id: channelId });
+  // Store active_channel_id strictly per authenticated user (never overwrites global default settings)
+  updateViewerSettings(`usr:${userId}`, { active_channel_id: channelId });
   return {
     user: db.prepare('SELECT id, provider, email, name, avatar, linked_channel_id, created_at, last_login_at FROM users_auth WHERE id = ?').get(userId),
     channelId
@@ -159,18 +124,16 @@ function ensureChannelForGoogleUser(profile) {
 
 router.get('/auth/status', (req, res) => {
   const cfg = getRuntimeConfig();
-  const cookies = parseCookies(req.headers.cookie || '');
-  const settings = getSettings();
+  const viewer = resolveViewerContext(req);
 
   let user = null;
-  if (cookies.lt_session) {
-    const payload = verifyToken(cookies.lt_session, cfg.googleAuth.sessionSecret);
-    if (payload && payload.exp > Date.now() && payload.userId) {
-      user = db.prepare('SELECT id, provider, email, name, avatar, linked_channel_id, last_login_at FROM users_auth WHERE id = ?').get(payload.userId) || null;
-    }
+  if (viewer.session?.userId) {
+    user = db.prepare('SELECT id, provider, email, name, avatar, linked_channel_id, last_login_at FROM users_auth WHERE id = ?').get(viewer.session.userId) || null;
   }
 
   res.json({
+    siteName: cfg.site.name,
+    siteShortName: cfg.site.shortName,
     googleConfigured: Boolean(cfg.googleAuth.clientId && cfg.googleAuth.clientSecret),
     googleAuthEnabled: cfg.googleAuth.enabled,
     redirectUri: cfg.googleAuth.redirectUri,
@@ -178,9 +141,10 @@ router.get('/auth/status', (req, res) => {
     youtubeApiConfigured: cfg.youtubeApi.enabled,
     developerApiEnabled: cfg.developerApi.enabled,
     developerApiRequireKey: cfg.developerApi.requireKey,
-    authenticated: Boolean(user),
+    authenticated: Boolean(user || viewer.session?.isOfficialAdmin),
+    isOfficialAdmin: Boolean(viewer.session?.isOfficialAdmin),
     user,
-    activeChannelId: settings.active_channel_id || ''
+    activeChannelId: viewer.activeChannelId || ''
   });
 });
 
@@ -210,10 +174,9 @@ router.get('/auth/google', (req, res) => {
 
   const fromApp = ['main', 'studio', 'music', 'kids'].includes(req.query.from) ? String(req.query.from) : 'main';
   const nonce = crypto.randomBytes(16).toString('hex');
-  const statePayload = { nonce, fromApp, ts: Date.now() };
-  const stateToken = signToken(statePayload, cfg.googleAuth.sessionSecret);
+  const stateToken = signToken({ nonce, fromApp, ts: Date.now() }, cfg.googleAuth.sessionSecret);
 
-  res.setHeader('Set-Cookie', `lt_oauth_state=${encodeURIComponent(nonce)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600`);
+  res.setHeader('Set-Cookie', buildSessionCookieAttr('lt_oauth_state', encodeURIComponent(nonce), 600, req));
 
   const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   authUrl.searchParams.set('client_id', cfg.googleAuth.clientId);
@@ -271,15 +234,15 @@ router.get('/auth/google/callback', async (req, res) => {
       throw new Error('Failed to fetch Google user profile');
     }
 
-    const { user } = ensureChannelForGoogleUser(profile);
+    const { user, channelId } = ensureChannelForGoogleUser(profile);
     const sessionToken = signToken(
-      { userId: user.id, email: user.email, exp: Date.now() + 7 * 24 * 3600 * 1000 },
+      { userId: user.id, email: user.email, linkedChannelId: channelId, exp: Date.now() + 7 * 24 * 3600 * 1000 },
       cfg.googleAuth.sessionSecret
     );
 
     res.setHeader('Set-Cookie', [
-      `lt_session=${encodeURIComponent(sessionToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${7 * 24 * 3600}`,
-      'lt_oauth_state=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'
+      buildSessionCookieAttr('lt_session', encodeURIComponent(sessionToken), 7 * 24 * 3600, req),
+      buildSessionCookieAttr('lt_oauth_state', '', 0, req)
     ]);
     return res.redirect(`${targetBase}/?auth=google_ok`);
   } catch (err) {
@@ -287,9 +250,14 @@ router.get('/auth/google/callback', async (req, res) => {
   }
 });
 
-router.post('/auth/logout', (_req, res) => {
-  res.setHeader('Set-Cookie', 'lt_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+router.post('/auth/logout', (req, res) => {
+  const viewer = resolveViewerContext(req);
+  if (viewer.viewerId) {
+    updateViewerSettings(viewer.viewerId, { active_channel_id: '' });
+  }
+  res.setHeader('Set-Cookie', buildSessionCookieAttr('lt_session', '', 0, req));
   res.json({ ok: true });
 });
 
 module.exports = router;
+module.exports.buildSessionCookieAttr = buildSessionCookieAttr;

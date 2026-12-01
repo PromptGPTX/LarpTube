@@ -11,6 +11,35 @@
   --gold: #ffd700;
 }
 
+html[data-theme="light"] {
+  --bg: #f4f6f9;
+  --bg-dark: #ffffff;
+  --bg-card: #ffffff;
+  --bg-hover: #e8ecf2;
+  --text: #0f0f0f;
+  --muted: #5f6672;
+  --border: rgba(0, 0, 0, 0.12);
+  --blue: #065fd4;
+}
+html[data-theme="light"] .studio-sidebar,
+html[data-theme="light"] .settings-nav-col { background: #ffffff; border-color: var(--border); }
+html[data-theme="light"] .pill-btn { background: #e8ecf2; color: #0f0f0f; }
+html[data-theme="light"] .pill-btn.primary { background: #0f0f0f; color: #ffffff; }
+html[data-theme="light"] .settings-tab-btn.active { background: #e8ecf2; color: #0f0f0f; }
+html[data-theme="light"] .input-dark,
+html[data-theme="light"] .textarea-dark,
+html[data-theme="light"] .select-dark { background: #f8f9fb; color: #0f0f0f; border-color: var(--border); }
+html[data-theme="light"] .modal-card,
+html[data-theme="light"] .upload-wizard-card,
+html[data-theme="light"] .settings-modal-card,
+html[data-theme="light"] .card { background: #ffffff; color: #0f0f0f; border-color: var(--border); }
+html[data-theme="light"] .progress-track,
+html[data-theme="light"] .strike-dot { background: #e5e7eb; }
+html[data-theme="light"] .toast { background: #ffffff; color: #0f0f0f; box-shadow: 0 6px 20px rgba(0,0,0,0.14); }
+html[data-theme="light"] .s-nav-item:hover { background: #f0f2f5; }
+html[data-theme="light"] .s-nav-item.active { background: #e8ecf2; color: #0f0f0f; }
+html[data-theme="light"] .menu-popover { background: #ffffff; color: #0f0f0f; border-color: var(--border); }
+
 * { box-sizing: border-box; }
 html, body {
   margin: 0;
@@ -696,4 +725,20 @@ button, input, textarea, select { font-family: inherit; color: inherit; }
   .ch-avatar-xl { width: 40px; height: 40px; font-size: 16px; }
   .studio-main { margin-left: 72px; padding: 16px; }
   .wizard-split { grid-template-columns: 1fr; }
+}
+.bulk-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: rgba(62, 166, 255, 0.1);
+  border: 1px solid rgba(62, 166, 255, 0.35);
+}
+.analytics-chart-wrap {
+  width: 100%;
+  overflow-x: auto;
+  padding-top: 8px;
 }

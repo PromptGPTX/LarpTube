@@ -53,6 +53,16 @@ function esc(str) {
     .replace(/'/g, '&#39;');
 }
 
+function safeHttpUrl(rawUrl = '') {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s, window.location.origin);
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u.toString();
+  } catch { /* ignore */ }
+  return '';
+}
+
 function formatTime(sec) {
   sec = Math.max(0, Math.floor(Number(sec) || 0));
   const h = Math.floor(sec / 3600);
@@ -118,6 +128,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 window.YTApp.API = API;
 window.YTApp.esc = esc;
+window.YTApp.safeHttpUrl = safeHttpUrl;
 window.YTApp.formatTime = formatTime;
 window.YTApp.showToast = showToast;
 window.YTApp.openModal = openModal;

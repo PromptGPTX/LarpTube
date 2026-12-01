@@ -1,4 +1,5 @@
 const { db, safeParseJson } = require('./db');
+const { getRuntimeConfig } = require('./env');
 const { formatChannel, formatVideo } = require('./serializers');
 const { extractChapters } = require('./algorithm');
 
@@ -35,10 +36,22 @@ function toAbsUrl(baseUrl, maybeRel) {
   return `${baseUrl}${u.startsWith('/') ? '' : '/'}${u}`;
 }
 
-function getBaseUrl(req, fallbackPort = 3000) {
-  const hostHeader = req?.headers?.host || `localhost:${fallbackPort}`;
-  const proto = req?.headers?.['x-forwarded-proto'] || 'http';
-  return `${proto}://${hostHeader}`;
+function getBaseUrl(req, fallbackPort = 3000, appName = 'LarpTube') {
+  const cfg = getRuntimeConfig();
+  const byApp = {
+    'LarpTube': cfg.publicUrls.main,
+    'LarpTube Kids': cfg.publicUrls.kids,
+    'LarpTube Music': cfg.publicUrls.music,
+    'LarpTube Studio': cfg.publicUrls.studio
+  };
+  if (byApp[appName]) return byApp[appName];
+
+  const rawHost = String(req?.headers?.host || `localhost:${fallbackPort}`).replace(/[^\w.:-]/g, '');
+  const fwdProto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  const proto = cfg.publicUrls.main && fwdProto === 'https'
+    ? 'https'
+    : (req?.secure ? 'https' : 'http');
+  return `${proto}://${rawHost}`;
 }
 
 function buildSeoPayload(req, appName, baseUrl) {
@@ -95,7 +108,7 @@ function buildSeoPayload(req, appName, baseUrl) {
   if (appName === 'LarpTube') {
     if (reqPath === '/watch' && req.query?.v) {
       const vRow = db.prepare('SELECT * FROM videos WHERE id = ?').get(String(req.query.v));
-      if (vRow) {
+      if (vRow && vRow.visibility !== 'private' && vRow.copyright_status !== 'strike' && !vRow.members_only) {
         const chRow = db.prepare('SELECT * FROM channels WHERE id = ?').get(vRow.channel_id);
         const v = formatVideo(vRow, chRow);
         const ch = formatChannel(chRow);
@@ -147,6 +160,13 @@ function buildSeoPayload(req, appName, baseUrl) {
               url: `${canon}&t=${cp.startOffset}`
             })) : undefined
           }
+        };
+      } else if (vRow) {
+        meta = {
+          ...meta,
+          title: vRow.members_only ? 'Members-Only Video | LarpTube' : 'Private or Unavailable Video | LarpTube',
+          description: 'Sign in or join this channel to view restricted content.',
+          robots: 'noindex, nofollow'
         };
       }
     } else if (reqPath.startsWith('/channel/') || reqPath.startsWith('/@')) {
@@ -229,13 +249,17 @@ function renderSeoHeadHtml(meta) {
 }
 
 function injectSeoIntoHtml(htmlTemplate, req, appName, port) {
-  const baseUrl = getBaseUrl(req, port);
+  const baseUrl = getBaseUrl(req, port, appName);
+  const cfg = getRuntimeConfig();
   const meta = buildSeoPayload(req, appName, baseUrl);
   const seoBlock = renderSeoHeadHtml(meta);
-  if (htmlTemplate.includes('<!-- SEO_HEAD_START -->') && htmlTemplate.includes('<!-- SEO_HEAD_END -->')) {
-    return htmlTemplate.replace(/<!-- SEO_HEAD_START -->[\s\S]*?<!-- SEO_HEAD_END -->/, `<!-- SEO_HEAD_START -->\n  ${seoBlock}\n  <!-- SEO_HEAD_END -->`);
+  let out = htmlTemplate;
+  if (out.includes('<!-- SEO_HEAD_START -->') && out.includes('<!-- SEO_HEAD_END -->')) {
+    out = out.replace(/<!-- SEO_HEAD_START -->[\s\S]*?<!-- SEO_HEAD_END -->/, `<!-- SEO_HEAD_START -->\n  ${seoBlock}\n  <!-- SEO_HEAD_END -->`);
+  } else {
+    out = out.replace(/<title>.*?<\/title>/i, seoBlock);
   }
-  return htmlTemplate.replace(/<title>.*?<\/title>/i, seoBlock);
+  return out;
 }
 
 function generateSitemapXml(baseUrl, appName) {
@@ -252,7 +276,7 @@ function generateSitemapXml(baseUrl, appName) {
         priority: '0.7'
       });
     }
-    const videos = db.prepare("SELECT id, title, description, thumbnail_url, duration_seconds, views, created_at, content_kind FROM videos WHERE visibility = 'public' ORDER BY created_at DESC").all();
+    const videos = db.prepare("SELECT id, title, description, thumbnail_url, duration_seconds, views, created_at, content_kind FROM videos WHERE visibility = 'public' AND COALESCE(copyright_status, 'none') != 'strike' AND COALESCE(members_only, 0) = 0 ORDER BY created_at DESC").all();
     for (const v of videos) {
       const pageLoc = v.content_kind === 'short'
         ? `${baseUrl}/shorts?v=${encodeURIComponent(v.id)}`

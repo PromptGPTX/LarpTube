@@ -1,7 +1,7 @@
 FROM node:22-alpine
 
-# Install FFmpeg for thumbnail extraction, probing, and MP3 export
-RUN apk add --no-cache ffmpeg
+# Install FFmpeg and yt-dlp for thumbnails, transcoding, audio export, and URL imports
+RUN apk add --no-cache ffmpeg yt-dlp python3
 
 WORKDIR /app
 

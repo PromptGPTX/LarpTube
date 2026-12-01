@@ -294,4 +294,33 @@ button, input, select { font-family: inherit; }
 
 .toast-stack { position: fixed; bottom: 20px; left: 20px; z-index: 3000; }
 .toast { background: #1c2434; color: #fff; padding: 10px 16px; border-radius: 12px; font-weight: 700; margin-top: 6px; }
+.yk-timer-pill {
+  background: #fff3cd;
+  color: #7c4a03;
+  border: 2px solid #ffd23f;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+}
+html[data-theme="dark"] {
+  --bg: #0f111a;
+  --surface: #181c28;
+  --text: #f1f5f9;
+  --muted: #9aa5b8;
+}
+html[data-theme="dark"] .yk-header { background: #161925; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+html[data-theme="dark"] .yk-cat-btn { background: #212636; border-color: rgba(255, 255, 255, 0.14); color: #f1f5f9; }
+html[data-theme="dark"] .yk-cat-btn:hover { background: #2c3347; }
+html[data-theme="dark"] .yk-card,
+html[data-theme="dark"] .yk-modal,
+html[data-theme="dark"] .yk-empty-inner { background: #1a1f2e; color: #f1f5f9; }
+html[data-theme="dark"] .yk-input { background: #111520; color: #f1f5f9; border-color: rgba(255, 255, 255, 0.16); }
+html[data-theme="dark"] .yk-age-card { background: #212636; border-color: rgba(255, 255, 255, 0.14); color: #f1f5f9; }
+html[data-theme="dark"] .yk-age-card.selected { background: #1c3554; border-color: var(--blue); }
+html[data-theme="dark"] .yk-search { background: #212636; border-color: rgba(255, 255, 255, 0.14); color: #f1f5f9; }
+html[data-theme="dark"] .yk-search input { color: #f1f5f9; }
+html[data-theme="dark"] .yk-profile-pill { background: #2d2514; color: #ffd23f; border-color: #ffd23f; }
+html[data-theme="dark"] .yk-lock-btn { background: #212636; border-color: rgba(255, 255, 255, 0.16); color: #f1f5f9; }
+html[data-theme="dark"] .yk-lock-btn:hover { background: #3b1d24; border-color: var(--red); }
 @media (max-width: 900px) { .yk-watch-layout { grid-template-columns: 1fr; } }

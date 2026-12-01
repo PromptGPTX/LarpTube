@@ -1,7 +1,7 @@
 window.YTApp = window.YTApp || {};
 
 (function () {
-  const { API, esc, showToast, openModal, closeModal, openLightbox, avatarHtml, renderCommentsWidget, validateCommentFiles } = window.YTApp;
+  const { API, esc, safeHttpUrl, showToast, openModal, closeModal, openLightbox, avatarHtml, renderCommentsWidget, validateCommentFiles } = window.YTApp;
 
   function renderThumbHTML(thumbUrl, title, membersOnly, duration, isLive) {
     return `
@@ -182,7 +182,7 @@ window.YTApp = window.YTApp || {};
             <h4 style="margin:0 0 8px;">Links</h4>
             <div style="display:flex;flex-direction:column;gap:8px;">
               ${ch.links.map((l) => `
-                <a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" style="color:#3ea6ff;display:flex;align-items:center;gap:6px;">
+                <a href="${esc(safeHttpUrl(l.url) || '#')}" target="_blank" rel="noopener noreferrer" style="color:#3ea6ff;display:flex;align-items:center;gap:6px;">
                   🔗 <span>${esc(l.title || l.url)}</span> <span class="muted" style="font-size:12px;">(${esc(l.url)})</span>
                 </a>
               `).join('')}
@@ -192,8 +192,8 @@ window.YTApp = window.YTApp || {};
         <div>
           <h4 style="margin:0 0 8px;">More info</h4>
           <div style="display:grid;gap:6px;font-size:13px;color:var(--text-secondary);">
-            <div>🌐 Channel URL: <code style="color:#f1f1f1;">${esc(window.location.origin)}/${esc(ch.handle || ch.id)}</code></div>
-            ${ch.contactEmail ? `<div>✉️ Contact email: <strong style="color:#f1f1f1;">${esc(ch.contactEmail)}</strong></div>` : ''}
+            <div>🌐 Channel URL: <code style="color:var(--text-primary);">${esc(window.location.origin)}/${esc(ch.handle || `channel/${ch.id}`)}</code></div>
+            ${ch.contactEmail ? `<div>✉️ Contact email: <strong style="color:var(--text-primary);">${esc(ch.contactEmail)}</strong></div>` : ''}
             <div>🌍 Country: ${esc(ch.country || 'Global')}</div>
             <div>ℹ️ ${esc(ch.joinedDateText || '')}</div>
             <div>👥 ${esc(ch.subscribersText || '0 subscribers')} · ${esc(ch.videoCountText || '0 videos')}</div>
@@ -370,7 +370,7 @@ window.YTApp = window.YTApp || {};
     }
 
     const ch = data.channel;
-    const validTabs = ['home', 'videos', 'shorts', 'playlists', 'posts'];
+    const validTabs = ['home', 'videos', 'shorts', 'live', 'playlists', 'posts', 'music', 'membership'];
     let activeTab = validTabs.includes(initialTab) ? initialTab : 'home';
     let postSubTab = 'published';
     let showInlineSearch = false;
@@ -403,8 +403,11 @@ window.YTApp = window.YTApp || {};
         { id: 'home', label: 'Home' },
         { id: 'videos', label: 'Videos' },
         { id: 'shorts', label: 'Shorts' },
+        { id: 'live', label: 'Live' },
         { id: 'playlists', label: 'Playlists' },
-        { id: 'posts', label: 'Posts' }
+        { id: 'posts', label: 'Posts' },
+        { id: 'music', label: 'Music' },
+        { id: 'membership', label: 'Membership' }
       ];
 
       mainEl.innerHTML = `
@@ -412,7 +415,7 @@ window.YTApp = window.YTApp || {};
           <div class="channel-banner">
             ${ch.banner
               ? `<img src="${esc(ch.banner)}" alt="${esc(ch.name)} banner" />`
-              : `<div style="text-align:center;color:var(--text-secondary);"><strong style="font-size:24px;color:#fff;">${esc(ch.name)}</strong><div>${esc(ch.handle)}</div></div>`}
+              : `<div style="text-align:center;color:var(--text-secondary);"><strong style="font-size:24px;color:var(--text-primary);">${esc(ch.name)}</strong><div>${esc(ch.handle)}</div></div>`}
           </div>
         </div>
 
@@ -427,7 +430,7 @@ window.YTApp = window.YTApp || {};
             </div>
             ${firstLink ? `
               <div style="margin-bottom:12px;font-size:13px;">
-                <a href="${esc(firstLink.url)}" target="_blank" rel="noopener noreferrer" style="color:#3ea6ff;font-weight:500;">
+                <a href="${esc(safeHttpUrl(firstLink.url) || '#')}" target="_blank" rel="noopener noreferrer" style="color:#3ea6ff;font-weight:500;">
                   🔗 ${esc(firstLink.title || firstLink.url)}
                 </a>
                 ${(ch.links.length > 1) ? `<button type="button" class="desc-toggle-btn" id="chMoreLinksBtn" style="padding:0 0 0 6px;font-size:13px;">and ${ch.links.length - 1} more link${ch.links.length > 2 ? 's' : ''}</button>` : ''}
@@ -585,7 +588,13 @@ window.YTApp = window.YTApp || {};
         `;
       }
 
-      const canPost = Boolean(compText.trim() || compImages.length || compVideoId || (compMode === 'poll' && compTextOpts.filter(Boolean).length >= 2) || (compMode === 'image_poll' && compImgPollOpts.filter((o) => o.text.trim()).length >= 2));
+      const canPost = Boolean(
+        compText.trim() ||
+        compImages.length ||
+        compVideoId ||
+        ((compMode === 'poll' || compMode === 'quiz') && compTextOpts.filter((s) => s.trim()).length >= 2) ||
+        (compMode === 'image_poll' && compImgPollOpts.filter((o) => o.text.trim() || o.image).length >= 2)
+      );
 
       return `
         <div class="yt-post-composer">
@@ -635,10 +644,16 @@ window.YTApp = window.YTApp || {};
       const textEl = container.querySelector('#embPostText');
       if (!textEl) return;
 
+      const updateReady = () => {
+        const wrap = container.querySelector('.yt-split-post-btn');
+        const hasPoll = (compMode === 'poll' || compMode === 'quiz') && compTextOpts.filter((s) => s.trim()).length >= 2;
+        const hasImgPoll = compMode === 'image_poll' && compImgPollOpts.filter((o) => o.text.trim() || o.image).length >= 2;
+        if (wrap) wrap.classList.toggle('ready', Boolean(compText.trim() || compImages.length || compVideoId || hasPoll || hasImgPoll));
+      };
+
       textEl.addEventListener('input', () => {
         compText = textEl.value;
-        const wrap = container.querySelector('.yt-split-post-btn');
-        if (wrap) wrap.classList.toggle('ready', Boolean(compText.trim() || compImages.length || compVideoId));
+        updateReady();
       });
       container.querySelector('#embVisSel')?.addEventListener('change', (e) => {
         compVisibility = e.target.value;
@@ -655,14 +670,18 @@ window.YTApp = window.YTApp || {};
         for (const f of valid) {
           const fd = new FormData();
           fd.append('file', f);
-          const res = await API.post('/api/posts/upload-image', fd);
-          compImages.push(res.url);
+          try {
+            const res = await API.post('/api/posts/upload-image', fd);
+            compImages.push(res.url);
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
         }
         renderTabBody(container);
       });
 
       container.querySelectorAll('[data-ip-text]').forEach((inp) => {
-        inp.addEventListener('input', () => { compImgPollOpts[Number(inp.dataset.ipText)].text = inp.value; });
+        inp.addEventListener('input', () => { compImgPollOpts[Number(inp.dataset.ipText)].text = inp.value; updateReady(); });
       });
       container.querySelectorAll('[data-ip-file]').forEach((inp) => {
         inp.addEventListener('change', async () => {
@@ -670,9 +689,13 @@ window.YTApp = window.YTApp || {};
           if (!valid[0]) return;
           const fd = new FormData();
           fd.append('file', valid[0]);
-          const res = await API.post('/api/posts/upload-image', fd);
-          compImgPollOpts[Number(inp.dataset.ipFile)].image = res.url;
-          renderTabBody(container);
+          try {
+            const res = await API.post('/api/posts/upload-image', fd);
+            compImgPollOpts[Number(inp.dataset.ipFile)].image = res.url;
+            renderTabBody(container);
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
         });
       });
       container.querySelector('#embAddIpOptBtn')?.addEventListener('click', () => {
@@ -681,7 +704,7 @@ window.YTApp = window.YTApp || {};
       });
 
       container.querySelectorAll('[data-tp-opt]').forEach((inp) => {
-        inp.addEventListener('input', () => { compTextOpts[Number(inp.dataset.tpOpt)] = inp.value; });
+        inp.addEventListener('input', () => { compTextOpts[Number(inp.dataset.tpOpt)] = inp.value; updateReady(); });
       });
       container.querySelectorAll('input[name="embQuizAns"]').forEach((r) => {
         r.addEventListener('change', () => { compQuizCorrect = Number(r.value); });
@@ -694,6 +717,7 @@ window.YTApp = window.YTApp || {};
 
       container.querySelector('#embVideoSel')?.addEventListener('change', (e) => {
         compVideoId = e.target.value;
+        updateReady();
       });
       container.querySelector('#embToggleSchedBtn')?.addEventListener('click', () => {
         compScheduleOpen = !compScheduleOpen;
@@ -703,15 +727,29 @@ window.YTApp = window.YTApp || {};
         compScheduledAt = e.target.value;
       });
 
+      let composerSubmitting = false;
       async function submitComposer(status) {
+        if (composerSubmitting) return;
         const postTypeMap = { text: 'text', image: 'image', image_poll: 'poll', poll: 'poll', quiz: 'quiz', video: 'video' };
         const postType = postTypeMap[compMode] || 'text';
         const pollOptions = compMode === 'image_poll'
-          ? compImgPollOpts.filter((o) => o.text.trim()).map((o) => ({ text: o.text.trim(), image: o.image || '' }))
+          ? compImgPollOpts.filter((o) => o.text.trim() || o.image).map((o) => ({ text: o.text.trim() || 'Option', image: o.image || '' }))
           : (compMode === 'poll' || compMode === 'quiz')
             ? compTextOpts.map((s) => s.trim()).filter(Boolean)
             : [];
         if (postType === 'text' && !compText.trim()) return showToast('Write a message to post.', 'error');
+        if ((postType === 'poll' || postType === 'quiz') && pollOptions.length < 2) {
+          return showToast('Add at least 2 poll/quiz options.', 'error');
+        }
+        if (compMode === 'image' && !compImages.length) {
+          return showToast('Upload at least one image first.', 'error');
+        }
+        if (compMode === 'video' && !compVideoId) {
+          return showToast('Choose a video to attach.', 'error');
+        }
+        composerSubmitting = true;
+        const pubBtn = container.querySelector('#embSubmitPostBtn');
+        if (pubBtn) pubBtn.disabled = true;
         try {
           const res = await API.post('/api/posts', {
             channelId: ch.id,
@@ -719,7 +757,7 @@ window.YTApp = window.YTApp || {};
             content: compText.trim(),
             images: compImages,
             pollOptions,
-            quizCorrectIndex: compQuizCorrect,
+            quizCorrectIndex: Math.min(Math.max(0, Number(compQuizCorrect || 0)), Math.max(0, pollOptions.length - 1)),
             quizExplanation: compQuizExpl.trim(),
             attachedVideoId: compVideoId,
             membersOnly: compVisibility === 'members',
@@ -736,6 +774,9 @@ window.YTApp = window.YTApp || {};
           renderTabBody(container);
         } catch (err) {
           showToast(err.message, 'error');
+        } finally {
+          composerSubmitting = false;
+          if (pubBtn) pubBtn.disabled = false;
         }
       }
 
@@ -764,10 +805,11 @@ window.YTApp = window.YTApp || {};
 
       if (activeTab === 'home') {
         let html = '';
-        if (ch.featuredVideoId) {
-          const feat = getAllChannelMedia().find((v) => v.videoId === ch.featuredVideoId);
+        const spotlightId = (isSubscribed && ch.returningVideoId) ? ch.returningVideoId : ch.featuredVideoId;
+        if (spotlightId) {
+          const feat = getAllChannelMedia().find((v) => v.videoId === spotlightId);
           if (feat) {
-            html += `<h3 style="margin-top:0;">Channel Spotlight</h3><div style="max-width:740px;margin-bottom:28px;">${renderVideoCardHTML(feat)}</div>`;
+            html += `<h3 style="margin-top:0;">${isSubscribed && ch.returningVideoId ? 'Welcome Back Spotlight' : 'Channel Spotlight'}</h3><div style="max-width:740px;margin-bottom:28px;">${renderVideoCardHTML(feat)}</div>`;
           }
         }
         const forYouPool = [...(data.videos || []), ...(data.music || [])]
@@ -783,6 +825,15 @@ window.YTApp = window.YTApp || {};
         }
         if (layout.show_shorts_shelf !== false && data.shorts.length) {
           html += `<h3>Shorts</h3><div class="shorts-grid" style="margin-bottom:32px;">${data.shorts.slice(0, 10).map(renderShortCardHTML).join('')}</div>`;
+        }
+        if (layout.show_music_shelf !== false && data.music?.length) {
+          html += `<h3>Music &amp; Audio</h3><div class="video-grid" style="margin-bottom:32px;">${data.music.slice(0, 8).map(renderVideoCardHTML).join('')}</div>`;
+        }
+        if (layout.show_posts_shelf !== false && data.posts?.length) {
+          const pubPosts = (data.posts || []).filter((p) => (p.status || 'published') === 'published').slice(0, 2);
+          if (pubPosts.length) {
+            html += `<h3>Latest Community Posts</h3><div class="posts-feed" style="margin-bottom:32px;">${pubPosts.map((p) => renderPostCardHTML(p, Boolean(activeMembership), ch.isOwner)).join('')}</div>`;
+          }
         }
         if (layout.show_playlists_shelf !== false && data.playlists?.length) {
           html += `
@@ -815,6 +866,16 @@ window.YTApp = window.YTApp || {};
         container.innerHTML = data.shorts.length
           ? `<div class="shorts-grid">${data.shorts.map(renderShortCardHTML).join('')}</div>`
           : `<p class="muted">No Shorts uploaded yet.</p>`;
+      } else if (activeTab === 'live') {
+        const lives = data.live || [];
+        container.innerHTML = lives.length
+          ? `<div class="video-grid">${lives.map(renderVideoCardHTML).join('')}</div>`
+          : `<p class="muted">This channel has no live streams yet.</p>`;
+      } else if (activeTab === 'music') {
+        const tracks = data.music || [];
+        container.innerHTML = tracks.length
+          ? `<div class="video-grid">${tracks.map(renderVideoCardHTML).join('')}</div>`
+          : `<p class="muted">This channel has not released Music tracks yet.</p>`;
       } else if (activeTab === 'playlists') {
         const pls = data.playlists || [];
         container.innerHTML = pls.length ? `
@@ -827,6 +888,37 @@ window.YTApp = window.YTApp || {};
             `).join('')}
           </div>
         ` : `<p class="muted">This channel doesn't have any public playlists yet.</p>`;
+      } else if (activeTab === 'membership') {
+        const vipVideos = getAllChannelMedia().filter((v) => v.membersOnly);
+        container.innerHTML = `
+          <div style="max-width:780px;margin-bottom:24px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+              <div>
+                <h3 style="margin:0 0 4px;">Channel Membership Tiers</h3>
+                <div class="muted" style="font-size:13px;">Unlock VIP videos, exclusive Community posts, loyalty badges &amp; custom channel emojis.</div>
+              </div>
+              ${!ch.isOwner ? `<button type="button" class="pill-btn ${activeMembership ? 'gold' : 'primary'}" id="tabMemJoinBtn">${activeMembership ? `★ Active: ${esc(activeMembership.tier_name)}` : '★ Join Channel'}</button>` : ''}
+            </div>
+            <div class="tiers-grid">
+              ${(data.membershipTiers || []).map((t) => `
+                <div class="tier-card ${activeMembership?.tier_name === t.name ? 'active' : ''}">
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <strong>★ ${esc(t.name)}</strong>
+                    <span class="gold-tag">$${Number(t.price || 0).toFixed(2)}/mo</span>
+                  </div>
+                  <div class="muted" style="font-size:12px;margin-top:6px;">${esc((t.perks || []).join(' · ') || 'Channel VIP badge & members-only perks')}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+          ${vipVideos.length ? `<h3>Members-Only Videos</h3><div class="video-grid">${vipVideos.map(renderVideoCardHTML).join('')}</div>` : ''}
+        `;
+        container.querySelector('#tabMemJoinBtn')?.addEventListener('click', () => {
+          openMembershipModal(ch, data.membershipTiers, activeMembership, (m) => {
+            activeMembership = m;
+            render();
+          });
+        });
       } else if (activeTab === 'posts') {
         const filteredPosts = ch.isOwner
           ? (data.posts || []).filter((p) => (p.status || 'published') === postSubTab)
@@ -871,46 +963,77 @@ window.YTApp = window.YTApp || {};
 
     container.querySelectorAll('[data-vote-post]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const postId = btn.dataset.votePost;
-        const optIdx = Number(btn.dataset.optIdx);
-        const res = await API.post(`/api/posts/${encodeURIComponent(postId)}/vote`, { optionIndex: optIdx });
-        const post = data.posts.find((p) => p.id === postId);
-        if (post) {
-          post.userVote = optIdx;
-          if (res.pollOptions) post.pollOptions = res.pollOptions;
-        }
-        const activeMem = data.activeMembership;
-        const card = container.querySelector(`[data-post-id="${postId}"]`);
-        if (card && post) {
-          card.outerHTML = renderPostCardHTML(post, Boolean(activeMem), ch?.isOwner);
-          bindPostAndCardInteractions(container, data, ch, onPostMutated);
+        try {
+          const postId = btn.dataset.votePost;
+          const optIdx = Number(btn.dataset.optIdx);
+          const res = await API.post(`/api/posts/${encodeURIComponent(postId)}/vote`, { optionIndex: optIdx });
+          const post = data.posts.find((p) => p.id === postId);
+          if (post) {
+            post.userVote = optIdx;
+            if (res.pollOptions) post.pollOptions = res.pollOptions;
+          }
+          const card = container.querySelector(`[data-post-id="${postId}"]`);
+          if (card && post) {
+            const temp = document.createElement('div');
+            const isPostOwner = Boolean(post.isOwner || (ch?.isOwner && (!post.channelId || post.channelId === ch.id)));
+            temp.innerHTML = renderPostCardHTML(post, Boolean(data.activeMembership || isPostOwner), isPostOwner);
+            const freshCard = temp.firstElementChild;
+            if (freshCard) {
+              card.replaceWith(freshCard);
+              bindPostAndCardInteractions(freshCard, data, ch, onPostMutated);
+            }
+          }
+        } catch (err) {
+          showToast(err.message, 'error');
         }
       });
     });
 
     container.querySelectorAll('[data-like-post]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const postId = btn.dataset.likePost;
-        const res = await API.post(`/api/posts/${encodeURIComponent(postId)}/like`, {});
-        btn.classList.toggle('active', res.userLiked);
-        const post = data.posts?.find((p) => p.id === postId);
-        if (post) { post.userLiked = res.userLiked; post.likes = res.likes; }
-        const span = container.querySelector(`#postLikes-${postId}`);
-        if (span && res.likes !== undefined) span.textContent = res.likes;
+        try {
+          const postId = btn.dataset.likePost;
+          const res = await API.post(`/api/posts/${encodeURIComponent(postId)}/like`, {});
+          btn.classList.toggle('active', res.userLiked);
+          const card = btn.closest('[data-post-id]') || container;
+          card.querySelector('[data-dislike-post]')?.classList.remove('active');
+          const post = data.posts?.find((p) => p.id === postId);
+          if (post) { post.userLiked = res.userLiked; post.userDisliked = false; post.likes = res.likes; }
+          const span = container.querySelector(`#postLikes-${postId}`);
+          if (span && res.likes !== undefined) span.textContent = res.likes;
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
       });
     });
 
     container.querySelectorAll('[data-dislike-post]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const postId = btn.dataset.dislikePost;
-        const res = await API.post(`/api/posts/${encodeURIComponent(postId)}/dislike`, {});
-        btn.classList.toggle('active', res.userDisliked);
+        try {
+          const postId = btn.dataset.dislikePost;
+          const res = await API.post(`/api/posts/${encodeURIComponent(postId)}/dislike`, {});
+          btn.classList.toggle('active', res.userDisliked);
+          const card = btn.closest('[data-post-id]') || container;
+          card.querySelector('[data-like-post]')?.classList.remove('active');
+          const post = data.posts?.find((p) => p.id === postId);
+          if (post) {
+            post.userDisliked = res.userDisliked;
+            post.userLiked = false;
+            if (res.likes !== undefined) post.likes = res.likes;
+          }
+          const span = container.querySelector(`#postLikes-${postId}`);
+          if (span && res.likes !== undefined) span.textContent = res.likes;
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
       });
     });
 
     container.querySelectorAll('[data-share-post]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const shareUrl = `${window.location.origin}/channel/${encodeURIComponent(ch?.id || '')}/posts`;
+        const post = data.posts?.find((p) => p.id === btn.dataset.sharePost);
+        const targetCh = post?.channelId || ch?.id || '';
+        const shareUrl = `${window.location.origin}/channel/${encodeURIComponent(targetCh)}/posts`;
         try { await navigator.clipboard.writeText(shareUrl); } catch {}
         showToast('Post link copied!', 'success');
       });

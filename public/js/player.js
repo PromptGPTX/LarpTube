@@ -55,6 +55,13 @@ window.YTApp = window.YTApp || {};
 
       this.osd = document.getElementById('playerOsd');
       this.qualityBadge = document.getElementById('playerQualityBadge');
+      this.watermarkBtn = document.getElementById('playerWatermarkBtn');
+      this.watermarkImg = document.getElementById('playerWatermarkImg');
+      this.cardTeaser = document.getElementById('playerCardTeaser');
+      this.cardsPanel = document.getElementById('playerCardsPanel');
+      this.endScreenOverlay = document.getElementById('playerEndScreenOverlay');
+      this.endScreenDismissed = false;
+      this.lastTeaserCardIdx = -1;
 
       this.playBtn = document.getElementById('ctrlPlayBtn');
       this.muteBtn = document.getElementById('ctrlMuteBtn');
@@ -122,12 +129,14 @@ window.YTApp = window.YTApp || {};
           </div>
         `;
       } else if (this.settingsPanel === 'quality') {
-        const opts = ['Original', '1080p', '720p', '360p'];
+        const variants = Object.keys(this.currentVideo?.qualities || {});
+        const opts = ['Original', ...new Set(['1080p', '720p', '360p', ...variants])];
         this.settingsMenu.innerHTML = `
           <button type="button" class="settings-back-btn" data-back>‹ Quality</button>
-          ${opts.map((q) => `
-            <button type="button" class="ctrl-menu-item ${q === this.quality ? 'active' : ''}" data-pick-quality="${q}">${q}</button>
-          `).join('')}
+          ${opts.map((q) => {
+            const avail = q === 'Original' || variants.includes(q);
+            return `<button type="button" class="ctrl-menu-item ${q === this.quality ? 'active' : ''}" data-pick-quality="${q}">${q}${avail && q !== 'Original' ? ' ✓' : ''}</button>`;
+          }).join('')}
         `;
       } else if (this.settingsPanel === 'sleep') {
         this.settingsMenu.innerHTML = `
@@ -212,9 +221,7 @@ window.YTApp = window.YTApp || {};
       this.settingsMenu.querySelectorAll('[data-pick-quality]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
-          this.quality = btn.dataset.pickQuality;
-          this.qualityBadge.textContent = this.quality;
-          this.showOsd(`Quality: ${this.quality}`);
+          this.setQuality(btn.dataset.pickQuality);
           this.closeSettingsMenu();
         });
       });
@@ -299,13 +306,14 @@ window.YTApp = window.YTApp || {};
       this.theaterBtn.addEventListener('click', () => this.toggleTheater());
       this.fullscreenBtn.addEventListener('click', () => this.toggleFullscreen());
 
-      // Scrubber seeking
+      // Scrubber seeking (mouse + touch + zero-width safety)
       let scrubbing = false;
       const seekAtClientX = (clientX) => {
         const media = this.getActiveMedia();
         const dur = media.duration || 0;
         if (!dur) return;
         const rect = this.scrubberWrap.getBoundingClientRect();
+        if (!rect.width || rect.width <= 0) return;
         const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
         this.seekTo(ratio * dur);
       };
@@ -318,6 +326,28 @@ window.YTApp = window.YTApp || {};
       });
       window.addEventListener('mouseup', () => {
         scrubbing = false;
+      });
+      this.scrubberWrap.addEventListener('touchstart', (e) => {
+        if (e.touches?.[0]) {
+          scrubbing = true;
+          seekAtClientX(e.touches[0].clientX);
+        }
+      }, { passive: true });
+      window.addEventListener('touchmove', (e) => {
+        if (scrubbing && e.touches?.[0]) seekAtClientX(e.touches[0].clientX);
+      }, { passive: true });
+      window.addEventListener('touchend', () => {
+        scrubbing = false;
+      });
+
+      this.watermarkBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const chId = this.currentVideo?.channel?.id || this.currentVideo?.channelId;
+        if (chId) window.YTApp.navigate?.(`/channel/${encodeURIComponent(chId)}`);
+      });
+      this.cardTeaser?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.toggleCardsPanel();
       });
 
       document.getElementById('miniPlayPauseBtn')?.addEventListener('click', () => this.togglePlay());
@@ -406,11 +436,45 @@ window.YTApp = window.YTApp || {};
       this.audioTrackTitle.textContent = video.title || 'Audio Track';
       this.audioTrackArtist.textContent = video.musicArtist || video.channel?.name || video.channelName || 'LarpTube';
       const thumb = video.thumbnail || '';
-      this.audioCoverImg.src = thumb;
-      this.audioBgBlur.src = thumb;
+      if (thumb) {
+        this.audioCoverImg.src = thumb;
+        this.audioBgBlur.src = thumb;
+        this.audioCoverImg.style.display = '';
+        this.audioBgBlur.style.display = '';
+      } else {
+        this.audioCoverImg.removeAttribute('src');
+        this.audioBgBlur.removeAttribute('src');
+        this.audioCoverImg.style.display = 'none';
+        this.audioBgBlur.style.display = 'none';
+      }
+
+      this.endScreenDismissed = false;
+      this.lastTeaserCardIdx = -1;
+      this.cardsPanel?.classList.add('hidden');
+      this.cardTeaser?.classList.add('hidden');
+      this.endScreenOverlay?.classList.add('hidden');
+      const wm = video.channel?.watermark;
+      if (this.watermarkImg && this.watermarkBtn) {
+        if (wm) this.watermarkImg.src = wm;
+        else this.watermarkImg.removeAttribute('src');
+        const wmStart = Number(video.watermarkStartSeconds || 0);
+        this.watermarkBtn.classList.toggle('hidden', !(wm && !this.audioOnly && startTime >= wmStart));
+      }
 
       this.stopAllMedia();
       const isPureAudio = /\.(mp3|m4a|wav|ogg)$/i.test(video.mediaUrl || '');
+
+      const applySeekOnMeta = (el, t) => {
+        if (t <= 0) return;
+        const doSeek = () => {
+          try {
+            const clamped = el.duration ? Math.min(el.duration, t) : t;
+            el.currentTime = clamped;
+          } catch {}
+        };
+        if (el.readyState >= 1) doSeek();
+        else el.addEventListener('loadedmetadata', doSeek, { once: true });
+      };
 
       if (this.audioOnly || isPureAudio) {
         this.audioOverlay.classList.remove('hidden');
@@ -419,18 +483,113 @@ window.YTApp = window.YTApp || {};
         this.mainAudio.playbackRate = this.speed;
         this.mainAudio.loop = this.loop;
         this.qualityBadge.textContent = 'Audio Mode';
-        if (startTime > 0) this.mainAudio.currentTime = startTime;
+        applySeekOnMeta(this.mainAudio, startTime);
         this.mainAudio.play().catch(() => {});
       } else {
         this.audioOverlay.classList.add('hidden');
         this.mainVideo.classList.remove('hidden');
-        this.mainVideo.src = `/api/stream/${encodeURIComponent(video.videoId)}`;
+        const qParam = this.quality && this.quality !== 'Original' ? `?quality=${encodeURIComponent(this.quality)}` : '';
+        this.mainVideo.src = `/api/stream/${encodeURIComponent(video.videoId)}${qParam}`;
         this.mainVideo.playbackRate = this.speed;
         this.mainVideo.loop = this.loop;
         this.qualityBadge.textContent = this.quality;
-        if (startTime > 0) this.mainVideo.currentTime = startTime;
+        applySeekOnMeta(this.mainVideo, startTime);
         this.mainVideo.play().catch(() => {});
       }
+    }
+
+    async setQuality(q) {
+      this.quality = q || 'Original';
+      this.qualityBadge.textContent = this.quality;
+      this.showOsd(`Quality: ${this.quality}`);
+      if (!this.currentVideo || this.audioOnly || /\.(mp3|m4a|wav|ogg)$/i.test(this.currentVideo.mediaUrl || '')) return;
+      const curTime = this.mainVideo.currentTime || 0;
+      const wasPaused = this.mainVideo.paused;
+      const qParam = this.quality !== 'Original' ? `?quality=${encodeURIComponent(this.quality)}` : '';
+      this.mainVideo.src = `/api/stream/${encodeURIComponent(this.currentVideo.videoId)}${qParam}`;
+      this.mainVideo.playbackRate = this.speed;
+      this.mainVideo.loop = this.loop;
+      this.mainVideo.addEventListener('loadedmetadata', () => {
+        if (curTime > 0 && this.mainVideo.duration) {
+          this.mainVideo.currentTime = Math.min(this.mainVideo.duration, curTime);
+        }
+        if (!wasPaused) this.mainVideo.play().catch(() => {});
+      }, { once: true });
+    }
+
+    toggleCardsPanel(forceState) {
+      if (!this.cardsPanel || !this.currentVideo) return;
+      const show = typeof forceState === 'boolean' ? forceState : this.cardsPanel.classList.contains('hidden');
+      this.cardsPanel.classList.toggle('hidden', !show);
+      if (!show) return;
+      const cards = this.currentVideo.cards || [];
+      const esc = window.YTApp.esc || ((s) => String(s || ''));
+      this.cardsPanel.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+          <strong style="font-size:13px;">Suggested Cards</strong>
+          <button type="button" class="icon-btn-sm" id="closeCardsPanelBtn">&times;</button>
+        </div>
+        ${cards.length ? cards.map((c) => `
+          <div class="notif-item" style="border-radius:8px;border:1px solid rgba(255,255,255,0.12);" data-inplayer-card-seek="${Number(c.timeSeconds || 0)}">
+            <div>
+              <div style="font-weight:600;font-size:12px;">${esc(c.title || 'Info Card')}</div>
+              ${c.customMessage ? `<div class="muted" style="font-size:11px;">${esc(c.customMessage)}</div>` : ''}
+            </div>
+          </div>
+        `).join('') : `<div class="muted" style="font-size:12px;">No info cards on this video.</div>`}
+      `;
+      this.cardsPanel.querySelector('#closeCardsPanelBtn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.cardsPanel.classList.add('hidden');
+      });
+      this.cardsPanel.querySelectorAll('[data-inplayer-card-seek]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.seekTo(Number(el.dataset.inplayerCardSeek || 0));
+          this.cardsPanel.classList.add('hidden');
+        });
+      });
+    }
+
+    renderEndScreenOverlay() {
+      if (!this.endScreenOverlay || !this.currentVideo || this.endScreenDismissed) return;
+      const es = this.currentVideo.endScreen;
+      const isArr = Array.isArray(es) && es.length > 0;
+      const isObj = es && !Array.isArray(es) && es.enabled;
+      if (!isArr && !isObj) return;
+      const targetVidId = isArr ? es[0]?.videoId : es?.videoId;
+      const targetRel = targetVidId
+        ? (this.currentVideo.related || []).find((r) => r.videoId === targetVidId) || { videoId: targetVidId, title: 'Watch Recommended Video' }
+        : this.currentVideo.related?.[0];
+      const ch = this.currentVideo.channel || {};
+      const esc = window.YTApp.esc || ((s) => String(s || ''));
+      this.endScreenOverlay.innerHTML = `
+        <div style="max-width:460px;">
+          <div class="gold-tag" style="margin-bottom:8px;">UP NEXT &amp; CHANNEL</div>
+          <h3 style="margin:0 0 12px;">${esc((!isArr && es?.title) || 'Thanks for watching!')}</h3>
+          <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+            ${targetRel ? `<button type="button" class="pill-btn primary" id="esPlayNextBtn">▶ Next: ${esc(targetRel.title)}</button>` : ''}
+            ${ch.id ? `<button type="button" class="pill-btn" id="esVisitChBtn">📺 Visit ${esc(ch.name || 'Channel')}</button>` : ''}
+            <button type="button" class="pill-btn" id="esDismissBtn">Dismiss</button>
+          </div>
+        </div>
+      `;
+      this.endScreenOverlay.classList.remove('hidden');
+      this.endScreenOverlay.querySelector('#esPlayNextBtn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.endScreenOverlay.classList.add('hidden');
+        if (targetRel?.videoId) window.YTApp.navigate?.(`/watch?v=${encodeURIComponent(targetRel.videoId)}`);
+      });
+      this.endScreenOverlay.querySelector('#esVisitChBtn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.endScreenOverlay.classList.add('hidden');
+        if (ch.id) window.YTApp.navigate?.(`/channel/${encodeURIComponent(ch.id)}`);
+      });
+      this.endScreenOverlay.querySelector('#esDismissBtn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.endScreenDismissed = true;
+        this.endScreenOverlay.classList.add('hidden');
+      });
     }
 
     play() {
@@ -604,6 +763,47 @@ window.YTApp = window.YTApp || {};
         window.YTApp.API.patch(`/api/history/${encodeURIComponent(this.currentVideo.videoId)}/progress`, {
           progressSeconds: cur
         }).catch(() => {});
+      }
+
+      // Channel Watermark timing
+      if (this.watermarkBtn && this.currentVideo) {
+        const wm = this.currentVideo.channel?.watermark;
+        const wmStart = Number(this.currentVideo.watermarkStartSeconds || 0);
+        const showWm = Boolean(wm && !this.audioOnly && cur >= wmStart);
+        this.watermarkBtn.classList.toggle('hidden', !showWm);
+      }
+
+      // Interactive Info Card teaser
+      if (this.cardTeaser && this.currentVideo) {
+        const showCards = window.YTApp?.state?.settings?.show_info_cards !== false;
+        const cards = this.currentVideo.cards || [];
+        const hitIdx = showCards
+          ? cards.findIndex((c) => {
+              const t = Number(c.timeSeconds || 0);
+              return cur >= t && cur <= t + 6;
+            })
+          : -1;
+        if (hitIdx >= 0) {
+          if (this.lastTeaserCardIdx !== hitIdx) {
+            this.lastTeaserCardIdx = hitIdx;
+            this.cardTeaser.textContent = `ⓘ ${cards[hitIdx].title || 'Suggested'}`;
+          }
+          this.cardTeaser.classList.remove('hidden');
+        } else {
+          this.lastTeaserCardIdx = -1;
+          this.cardTeaser.classList.add('hidden');
+        }
+      }
+
+      // Interactive End Screen in final 12 seconds
+      const es = this.currentVideo?.endScreen;
+      const hasEndScreen = (Array.isArray(es) && es.length > 0) || Boolean(es && !Array.isArray(es) && es.enabled);
+      if (this.endScreenOverlay && hasEndScreen && !this.endScreenDismissed && dur > 15 && cur >= dur - 12) {
+        if (this.endScreenOverlay.classList.contains('hidden')) {
+          this.renderEndScreenOverlay();
+        }
+      } else if (this.endScreenOverlay && !this.endScreenOverlay.classList.contains('hidden') && (!dur || cur < dur - 12)) {
+        this.endScreenOverlay.classList.add('hidden');
       }
     }
 

@@ -3,8 +3,10 @@ const crypto = require('node:crypto');
 const { db, DB_PATH, UPLOADS_DIR, safeParseJson } = require('../db');
 const { getRuntimeConfig } = require('../env');
 const { HAS_FFMPEG, HAS_YTDLP } = require('../mediaTools');
-const { formatChannel, formatVideo, timeAgo } = require('../serializers');
+const { formatChannel, formatVideo, timeAgo, mergeStudioSettings } = require('../serializers');
 const { analyzeVideoSeo, loadRankingContext, scoreFeedVideo, scoreSearchMatch } = require('../algorithm');
+const { emitWebhook } = require('../notifier');
+const { hasBlockedWord, handleList } = require('./comments');
 
 const router = express.Router();
 
@@ -319,7 +321,7 @@ router.get('/v1/videos', devApiAuth('read'), (req, res) => {
 });
 
 router.get('/v1/videos/:id', devApiAuth('read'), (req, res) => {
-  const row = db.prepare(`SELECT * FROM videos WHERE id = ? AND visibility = 'public'`).get(req.params.id);
+  const row = db.prepare(`SELECT * FROM videos WHERE id = ? AND visibility = 'public' AND COALESCE(copyright_status, 'none') != 'strike'`).get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Public video not found' });
   const ch = db.prepare('SELECT * FROM channels WHERE id = ?').get(row.channel_id);
   const v = formatVideo(row, ch);
@@ -328,9 +330,35 @@ router.get('/v1/videos/:id', devApiAuth('read'), (req, res) => {
     description: row.description,
     tags: safeParseJson(row.tags_json, []),
     seoKeywords: row.seo_keywords || '',
-    thumbnailUrl: row.thumbnail_url || ''
-  });
+    thumbnail: row.thumbnail_url || '',
+    subtitles: safeParseJson(row.subtitles_json, [])
+  }, ch ? { studioSettings: mergeStudioSettings(ch.studio_settings_json) } : null);
   res.json({ video: v });
+});
+
+router.post('/v1/videos/:id/view', devApiAuth('write', { alwaysRequireKey: true }), (req, res) => {
+  const row = db.prepare(`SELECT * FROM videos WHERE id = ? AND visibility = 'public' AND COALESCE(copyright_status, 'none') != 'strike'`).get(req.params.id);
+  if (!row) return res.status(404).json({ error: 'Public video not found' });
+  const viewerKey = String(req.body?.viewerKey || `api:${req.apiKey?.id || req.ip || 'anon'}`).slice(0, 80);
+  const delta = Math.max(0, Math.min(30, Number(req.body?.deltaSeconds || 5)));
+  const effDur = Number(row.duration_seconds || 0);
+  const reqSec = effDur > 0 ? Number((effDur * 0.03).toFixed(3)) : 3;
+  const now = Date.now();
+  db.prepare(`
+    INSERT INTO video_views (video_id, viewer_id, watched_seconds, counted, counted_at, updated_at)
+    VALUES (?, ?, ?, 0, 0, ?)
+    ON CONFLICT(video_id, viewer_id) DO UPDATE SET
+      watched_seconds = video_views.watched_seconds + excluded.watched_seconds,
+      updated_at = excluded.updated_at
+  `).run(row.id, viewerKey, delta, now);
+  const vv = db.prepare('SELECT watched_seconds, counted FROM video_views WHERE video_id = ? AND viewer_id = ?').get(row.id, viewerKey);
+  if (vv && !vv.counted && Number(vv.watched_seconds) >= reqSec) {
+    const upd = db.prepare('UPDATE video_views SET counted = 1, counted_at = ? WHERE video_id = ? AND viewer_id = ? AND counted = 0').run(now, row.id, viewerKey);
+    if (upd.changes > 0) db.prepare('UPDATE videos SET views = views + 1 WHERE id = ?').run(row.id);
+  }
+  const fresh = db.prepare('SELECT views FROM videos WHERE id = ?').get(row.id);
+  const freshVv = db.prepare('SELECT watched_seconds, counted FROM video_views WHERE video_id = ? AND viewer_id = ?').get(row.id, viewerKey);
+  res.json({ ok: true, views: Number(fresh?.views || 0), counted: Boolean(freshVv?.counted), watchedSeconds: Number(freshVv?.watched_seconds || 0), requiredSeconds: reqSec });
 });
 
 router.get('/v1/channels', devApiAuth('read'), (req, res) => {
@@ -375,20 +403,43 @@ router.post('/v1/comments', devApiAuth('write', { alwaysRequireKey: true }), (re
   const targetId = String(req.body.videoId || req.body.targetId || '').trim();
   const content = String(req.body.content || '').trim();
   if (!targetId || !content) return res.status(400).json({ error: 'videoId and content are required' });
-  const vid = db.prepare(`SELECT id FROM videos WHERE id = ? AND visibility = 'public'`).get(targetId);
+  const vid = db.prepare(`SELECT * FROM videos WHERE id = ? AND visibility = 'public' AND COALESCE(copyright_status, 'none') != 'strike'`).get(targetId);
   if (!vid) return res.status(404).json({ error: 'Target public video not found' });
 
-  const authorChannelId = req.body.channelId || req.apiKey?.channelId || '';
+  if (vid.made_for_kids) return res.status(403).json({ error: 'Comments are turned off for Made for Kids videos.' });
+  if (vid.comments_mode === 'off' || vid.comments_mode === 'pause') {
+    return res.status(403).json({ error: 'Comments are disabled on this video by the creator.' });
+  }
+  const authorChannelId = String(req.body.channelId || req.apiKey?.channelId || '').trim();
+  if (vid.comments_who === 'members' && authorChannelId !== vid.channel_id) {
+    const mem = authorChannelId ? db.prepare('SELECT 1 FROM memberships WHERE member_channel_id = ? AND channel_id = ?').get(authorChannelId, vid.channel_id) : null;
+    if (!mem) return res.status(403).json({ error: 'Only VIP channel members can comment on this video.' });
+  }
+
+  const ownerCh = db.prepare('SELECT studio_settings_json FROM channels WHERE id = ?').get(vid.channel_id);
   const ch = authorChannelId ? db.prepare('SELECT name, handle, avatar FROM channels WHERE id = ?').get(authorChannelId) : null;
+  if (ownerCh) {
+    const st = mergeStudioSettings(ownerCh.studio_settings_json);
+    const cm = st.communityModeration || {};
+    const hidden = handleList(cm.hiddenUsers);
+    if (ch?.handle && hidden.includes(ch.handle.toLowerCase())) {
+      return res.status(403).json({ error: 'Channel is hidden by the video creator.' });
+    }
+    if (hasBlockedWord(content, cm.blockedWords)) {
+      return res.status(400).json({ error: 'Comment blocked by Studio moderation word filters.' });
+    }
+  }
+
   const authorName = String(req.body.authorName || ch?.name || req.apiKey?.name || 'API Bot').slice(0, 60);
   const now = Date.now();
   const id = `cmt_${now}_${crypto.randomBytes(3).toString('hex')}`;
 
   db.prepare(`
-    INSERT INTO comments (id, target_type, target_id, parent_id, author_channel_id, author_name, author_handle, author_avatar, author_badge, content, attachments_json, likes, created_at)
-    VALUES (?, 'video', ?, '', ?, ?, ?, ?, '', ?, '[]', 0, ?)
+    INSERT INTO comments (id, target_type, target_id, parent_id, author_channel_id, author_name, author_handle, author_avatar, author_badge, content, attachments_json, likes, status, created_at)
+    VALUES (?, 'video', ?, '', ?, ?, ?, ?, '', ?, '[]', 0, 'published', ?)
   `).run(id, targetId, authorChannelId, authorName, ch?.handle || '@api', ch?.avatar || '', content.slice(0, 2000), now);
 
+  emitWebhook('comment.created', { commentId: id, targetType: 'video', targetId, source: 'api_v1' }).catch(() => {});
   res.status(201).json({
     comment: { id, videoId: targetId, authorName, content: content.slice(0, 2000), createdAt: now, publishedText: timeAgo(now) }
   });

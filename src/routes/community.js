@@ -2,8 +2,9 @@ const express = require('express');
 const fs = require('node:fs');
 const path = require('node:path');
 const multer = require('multer');
-const { db, UPLOADS_DIR, getSettings, safeParseJson } = require('../db');
+const { db, UPLOADS_DIR, safeParseJson } = require('../db');
 const { formatVideo } = require('../serializers');
+const { resolveViewerContext, assertChannelOwner, resolveUploadFile } = require('../viewer');
 const { imageFileFilter, inspectImageMagicBytes, validateImageUrl, VIDEO_REJECT_MESSAGE } = require('../uploadGuard');
 
 const router = express.Router();
@@ -33,10 +34,12 @@ function publishDueScheduledPosts() {
   }
 }
 
-function formatPost(row) {
+function formatPost(row, viewer) {
   const ch = db.prepare('SELECT * FROM channels WHERE id = ?').get(row.channel_id);
-  const vote = db.prepare('SELECT option_index FROM poll_votes WHERE post_id = ?').get(row.id);
-  const countRow = db.prepare("SELECT COUNT(*) AS cnt FROM comments WHERE target_type = 'post' AND target_id = ?").get(row.id);
+  const viewerId = viewer.viewerIdForActions;
+  const vote = db.prepare('SELECT option_index FROM poll_votes WHERE viewer_id = ? AND post_id = ?').get(viewerId, row.id);
+  const rx = db.prepare('SELECT reaction FROM post_reactions WHERE viewer_id = ? AND post_id = ?').get(viewerId, row.id);
+  const countRow = db.prepare("SELECT COUNT(*) AS cnt FROM comments WHERE target_type = 'post' AND target_id = ? AND COALESCE(status, 'published') = 'published'").get(row.id);
   const attRow = row.attached_video_id ? db.prepare('SELECT * FROM videos WHERE id = ?').get(row.attached_video_id) : null;
 
   return {
@@ -44,6 +47,7 @@ function formatPost(row) {
     channelId: row.channel_id,
     channelName: ch?.name || 'Channel',
     channelAvatar: ch?.avatar || '',
+    isOwner: Boolean(ch && viewer.activeChannelId === ch.id),
     postType: row.post_type,
     content: row.content,
     images: safeParseJson(row.images_json, []),
@@ -55,9 +59,9 @@ function formatPost(row) {
     status: row.status || 'published',
     scheduledAt: row.scheduled_at || '',
     likes: Number(row.likes || 0),
-    userLiked: Boolean(row.user_liked),
+    userLiked: rx?.reaction === 'like',
     dislikes: Number(row.dislikes || 0),
-    userDisliked: Boolean(row.user_disliked),
+    userDisliked: rx?.reaction === 'dislike',
     userVote: vote ? vote.option_index : null,
     commentCountText: String(countRow?.cnt || 0),
     publishedText: new Date(row.created_at).toLocaleString(),
@@ -65,8 +69,20 @@ function formatPost(row) {
   };
 }
 
+function unlinkPostImages(row) {
+  for (const url of safeParseJson(row?.images_json, [])) {
+    const fp = resolveUploadFile(url);
+    if (fp && fs.existsSync(fp)) try { fs.unlinkSync(fp); } catch { /* ignore */ }
+  }
+  for (const opt of safeParseJson(row?.poll_options_json, [])) {
+    const fp = resolveUploadFile(opt?.image || '');
+    if (fp && fs.existsSync(fp)) try { fs.unlinkSync(fp); } catch { /* ignore */ }
+  }
+}
+
 router.get('/posts', (req, res) => {
   publishDueScheduledPosts();
+  const viewer = resolveViewerContext(req);
   const channelId = req.query.channelId;
   const status = req.query.status ? String(req.query.status) : '';
   const where = [];
@@ -83,7 +99,7 @@ router.get('/posts', (req, res) => {
   }
   const sql = `SELECT * FROM community_posts ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT 80`;
   const rows = db.prepare(sql).all(...params);
-  res.json({ posts: rows.map(formatPost) });
+  res.json({ posts: rows.map((r) => formatPost(r, viewer)) });
 });
 
 router.post('/posts/upload-image', (req, res) => {
@@ -100,10 +116,12 @@ router.post('/posts/upload-image', (req, res) => {
 });
 
 router.post('/posts', (req, res) => {
-  const settings = getSettings();
-  const channelId = String(req.body.channelId || settings.active_channel_id || '');
-  const ch = db.prepare('SELECT * FROM channels WHERE id = ?').get(channelId);
-  if (!ch) return res.status(400).json({ error: 'Create or select a channel before creating a Community post.' });
+  const viewer = resolveViewerContext(req);
+  const channelId = String(req.body.channelId || viewer.activeChannelId || '');
+  const ownerCheck = assertChannelOwner(req, channelId);
+  if (!ownerCheck.ok) {
+    return res.status(ownerCheck.status).json({ error: ownerCheck.error });
+  }
 
   const postType = ['text', 'image', 'poll', 'quiz', 'video'].includes(req.body.postType) ? req.body.postType : 'text';
   const content = String(req.body.content || '').trim();
@@ -119,8 +137,7 @@ router.post('/posts', (req, res) => {
   let pollOptions = [];
   if (postType === 'poll' || postType === 'quiz') {
     const rawOpts = Array.isArray(req.body.pollOptions) ? req.body.pollOptions : [];
-    for (let idx = 0; idx < rawOpts.length; idx++) {
-      const opt = rawOpts[idx];
+    for (const opt of rawOpts) {
       const text = typeof opt === 'string' ? opt.trim() : String(opt?.text || '').trim();
       if (!text) continue;
       let optImage = '';
@@ -134,6 +151,26 @@ router.post('/posts', (req, res) => {
     if (pollOptions.length < 2) {
       return res.status(400).json({ error: 'Polls and quizzes require at least 2 options.' });
     }
+  }
+
+  let quizCorrectIndex = -1;
+  if (postType === 'quiz') {
+    const rawIdx = Number(req.body.quizCorrectIndex ?? 0);
+    if (!Number.isInteger(rawIdx) || rawIdx < 0 || rawIdx >= pollOptions.length) {
+      return res.status(400).json({ error: `quizCorrectIndex must be between 0 and ${pollOptions.length - 1}` });
+    }
+    quizCorrectIndex = rawIdx;
+  }
+
+  const attachedVideoId = String(req.body.attachedVideoId || '').trim();
+  if (postType === 'image' && validImages.length === 0 && !content) {
+    return res.status(400).json({ error: 'Attach an image/GIF or enter text for an image post.' });
+  }
+  if (postType === 'video' && !attachedVideoId) {
+    return res.status(400).json({ error: 'Select a video for a video post.' });
+  }
+  if (postType === 'text' && !content && validImages.length === 0) {
+    return res.status(400).json({ error: 'Post content cannot be empty.' });
   }
 
   const status = ['published', 'scheduled', 'archived'].includes(req.body.status) ? req.body.status : 'published';
@@ -152,9 +189,9 @@ router.post('/posts', (req, res) => {
     content,
     JSON.stringify(validImages),
     JSON.stringify(pollOptions),
-    postType === 'quiz' ? Number(req.body.quizCorrectIndex ?? 0) : -1,
+    quizCorrectIndex,
     String(req.body.quizExplanation || ''),
-    String(req.body.attachedVideoId || ''),
+    attachedVideoId,
     req.body.membersOnly ? 1 : 0,
     status,
     scheduledAt,
@@ -162,15 +199,15 @@ router.post('/posts', (req, res) => {
   );
 
   const created = db.prepare('SELECT * FROM community_posts WHERE id = ?').get(id);
-  res.status(201).json({ post: formatPost(created) });
+  res.status(201).json({ post: formatPost(created, viewer) });
 });
 
 router.put('/posts/:id', (req, res) => {
   const row = db.prepare('SELECT * FROM community_posts WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Post not found' });
-  const activeId = getSettings().active_channel_id;
-  if (row.channel_id && activeId && row.channel_id !== activeId) {
-    return res.status(403).json({ error: 'Only the channel owner can edit this post.' });
+  const ownerCheck = assertChannelOwner(req, row.channel_id);
+  if (!ownerCheck.ok) {
+    return res.status(ownerCheck.status).json({ error: ownerCheck.error });
   }
   const b = req.body || {};
   const nextStatus = b.status && ['published', 'scheduled', 'archived'].includes(b.status) ? b.status : (row.status || 'published');
@@ -186,37 +223,69 @@ router.put('/posts/:id', (req, res) => {
     req.params.id
   );
   const updated = db.prepare('SELECT * FROM community_posts WHERE id = ?').get(req.params.id);
-  res.json({ post: formatPost(updated) });
+  res.json({ post: formatPost(updated, ownerCheck.viewer) });
 });
 
-router.post('/posts/:id/dislike', (req, res) => {
+function togglePostReaction(req, res, targetReaction) {
   const postId = req.params.id;
   const row = db.prepare('SELECT * FROM community_posts WHERE id = ?').get(postId);
   if (!row) return res.status(404).json({ error: 'Post not found' });
-  const nextDisliked = row.user_disliked ? 0 : 1;
-  const nextDislikes = Math.max(0, (row.dislikes || 0) + (nextDisliked ? 1 : -1));
-  db.prepare('UPDATE community_posts SET user_disliked = ?, dislikes = ? WHERE id = ?').run(nextDisliked, nextDislikes, postId);
-  res.json({ postId, userDisliked: Boolean(nextDisliked), dislikes: nextDislikes });
-});
 
-router.post('/posts/:id/vote', (req, res) => {
-  const postId = req.params.id;
-  const optionIndex = Number(req.body.optionIndex);
-  if (!Number.isInteger(optionIndex) || optionIndex < 0) {
-    return res.status(400).json({ error: 'Invalid option index' });
+  const viewer = resolveViewerContext(req);
+  const prev = db.prepare('SELECT reaction FROM post_reactions WHERE viewer_id = ? AND post_id = ?')
+    .get(viewer.viewerIdForActions, postId)?.reaction || '';
+
+  let likes = Number(row.likes || 0);
+  let dislikes = Number(row.dislikes || 0);
+  let nextReaction = prev === targetReaction ? '' : targetReaction;
+
+  if (prev === 'like') likes = Math.max(0, likes - 1);
+  if (prev === 'dislike') dislikes = Math.max(0, dislikes - 1);
+  if (nextReaction === 'like') likes += 1;
+  if (nextReaction === 'dislike') dislikes += 1;
+
+  if (nextReaction) {
+    db.prepare(`
+      INSERT INTO post_reactions (viewer_id, post_id, reaction, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(viewer_id, post_id) DO UPDATE SET reaction = excluded.reaction, updated_at = excluded.updated_at
+    `).run(viewer.viewerIdForActions, postId, nextReaction, Date.now());
+  } else {
+    db.prepare('DELETE FROM post_reactions WHERE viewer_id = ? AND post_id = ?').run(viewer.viewerIdForActions, postId);
   }
 
+  db.prepare('UPDATE community_posts SET likes = ?, dislikes = ? WHERE id = ?').run(likes, dislikes, postId);
+  res.json({
+    postId,
+    likes,
+    dislikes,
+    userLiked: nextReaction === 'like',
+    userDisliked: nextReaction === 'dislike'
+  });
+}
+
+router.post('/posts/:id/like', (req, res) => togglePostReaction(req, res, 'like'));
+router.post('/posts/:id/dislike', (req, res) => togglePostReaction(req, res, 'dislike'));
+
+router.post('/posts/:id/vote', (req, res) => {
+  const viewer = resolveViewerContext(req);
+  const postId = req.params.id;
+  const optionIndex = Number(req.body.optionIndex);
   const localPost = db.prepare('SELECT * FROM community_posts WHERE id = ?').get(postId);
   if (!localPost) return res.status(404).json({ error: 'Post not found' });
 
-  const prev = db.prepare('SELECT option_index FROM poll_votes WHERE post_id = ?').get(postId);
-  db.prepare(`
-    INSERT INTO poll_votes (post_id, option_index, voted_at)
-    VALUES (?, ?, ?)
-    ON CONFLICT(post_id) DO UPDATE SET option_index = excluded.option_index, voted_at = excluded.voted_at
-  `).run(postId, optionIndex, Date.now());
-
   const opts = safeParseJson(localPost.poll_options_json, []);
+  if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= opts.length) {
+    return res.status(400).json({ error: 'Invalid option index' });
+  }
+
+  const prev = db.prepare('SELECT option_index FROM poll_votes WHERE viewer_id = ? AND post_id = ?').get(viewer.viewerIdForActions, postId);
+  db.prepare(`
+    INSERT INTO poll_votes (viewer_id, post_id, option_index, voted_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(viewer_id, post_id) DO UPDATE SET option_index = excluded.option_index, voted_at = excluded.voted_at
+  `).run(viewer.viewerIdForActions, postId, optionIndex, Date.now());
+
   if (prev && opts[prev.option_index]) {
     opts[prev.option_index].votes = Math.max(0, (opts[prev.option_index].votes || 0) - 1);
   }
@@ -227,17 +296,14 @@ router.post('/posts/:id/vote', (req, res) => {
   res.json({ postId, optionIndex, pollOptions: opts });
 });
 
-router.post('/posts/:id/like', (req, res) => {
-  const postId = req.params.id;
-  const row = db.prepare('SELECT * FROM community_posts WHERE id = ?').get(postId);
-  if (!row) return res.status(404).json({ error: 'Post not found' });
-  const nextLiked = row.user_liked ? 0 : 1;
-  const nextLikes = Math.max(0, (row.likes || 0) + (nextLiked ? 1 : -1));
-  db.prepare('UPDATE community_posts SET user_liked = ?, likes = ? WHERE id = ?').run(nextLiked, nextLikes, postId);
-  res.json({ postId, userLiked: Boolean(nextLiked), likes: nextLikes });
-});
-
 router.delete('/posts/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM community_posts WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: 'Post not found' });
+  const ownerCheck = assertChannelOwner(req, row.channel_id);
+  if (!ownerCheck.ok) {
+    return res.status(ownerCheck.status).json({ error: ownerCheck.error });
+  }
+  unlinkPostImages(row);
   db.prepare('DELETE FROM community_posts WHERE id = ?').run(req.params.id);
   db.prepare("DELETE FROM comments WHERE target_type = 'post' AND target_id = ?").run(req.params.id);
   res.json({ ok: true });

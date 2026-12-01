@@ -13,10 +13,10 @@ A **100% self-hosted, ad-free** YouTube ecosystem rebuild running **4 dedicated 
 
 | Application | Port | Highlights |
 | :--- | :--- | :--- |
-| **LarpTube (Main)** | `:3000` | Responsive Home & Explore hubs, Pro video player + chapters + keyboard hotkeys (`j/k/l/f/m/t/i`), Shorts vertical swipe feed, Watch Later / Playlists / History, Memberships, Dark/Light Quick Settings, Google OAuth Sign-In |
-| **LarpTube Kids** | `:3001` | Playful child-safe portal, `Preschool / Younger / Older / Approved-only` age levels, child profiles, math parental gate + PIN lock, Kid search toggle, and screen-time timer |
-| **LarpTube Music** | `:3002` | Standalone music streaming portal, genre chips, synchronized lyrics drawer, continuous bottom mini-player queue, and instant MP3 audio extraction |
-| **LarpTube Studio** | `:3003` | 4-step Upload Wizard (`Details -> Elements -> Checks -> Visibility`), auto-thumbnail extractor, WebVTT subtitles, SHA-256 content detection & copyright strikes/disputes, Channel Branding Cropper (`Picture`, `Banner`, `Watermark`), Earn & VIP tracker, and **API Key Manager** |
+| **LarpTube (Main)** | `:3000` | Responsive Home & Explore hubs, Pro video player + chapters + interactive info cards/end screens + watermark timing + keyboard hotkeys (`j/k/l/f/m/t/i`), Shorts vertical swipe feed, Notification Bell, Super Thanks, Channel Switcher, Memberships, Dark/Light themes, Google OAuth & Official 5-Step Gate |
+| **LarpTube Kids** | `:3001` | Playful child-safe portal, `Preschool / Younger / Older / Approved-only` age levels, Parent PIN + profile editor + approved/blocked video & channel manager, Kid search toggle, live screen-time countdown, Dark/Light theme |
+| **LarpTube Music** | `:3002` | Standalone music streaming portal, 17 moods/genres, synchronized lyrics drawer, interactive Up Next queue reordering, Song/Video aspect switch, Artist/Playlist views, Dark/Light theme, instant MP3 audio extraction |
+| **LarpTube Studio** | `:3003` | 4-step Upload Wizard (`Details -> Elements -> Checks -> Visibility`), `yt-dlp` URL import, adaptive qualities, WebVTT subtitles, SHA-256 content detection & copyright strikes/disputes, 14-day SVG Analytics chart, Bulk video actions, Comment moderation queue, Channel Branding Cropper (`Picture`, `Banner`, `Watermark`), Dark/Light theme, Earn & **API Key Manager** |
 
 ---
 
@@ -98,9 +98,10 @@ Copy [`.env.example`](./.env.example) to `.env` to configure:
 
 ## Key Architecture Highlights
 
-- **Integrity-First View & Subscriber System**: Creators cannot subscribe to, join VIP on, or inflate views on their own channels; page refreshes never increment counts; real views credit only **once per viewer** after watching **>= 3%** of the video (`>= 180s` on a 100-minute video).
+- **Integrity & Multi-User Isolation**: Per-session/visitor isolation across history, reactions, Watch Later, polls, notifications, and Studio ownership; creators cannot subscribe to, join VIP on, or inflate views on their own channels; page refreshes never increment counts; real views credit only **once per viewer** after watching **>= 3%** of the video (`>= 180s` on a 100-minute video).
 - **Rich Ranking & Discovery**: Feed/search scoring across `For You`, `Trending`, `Latest`, `Top`, chapter timestamp parsing, SEO checklist scoring, SSR OpenGraph/Twitter meta + `VideoObject` JSON-LD, `/robots.txt`, and `/sitemap.xml`.
-- **Magic-Byte Upload Security**: Comment and community image/GIF uploads verify magic headers in `src/uploadGuard.js` so disguised video containers cannot bypass image filters.
+- **Upload & Media Security**: Magic-byte verification in `src/uploadGuard.js` blocks spoofed containers and active `.svg`/`.html` scripts; private, copyright-striked, and members-only videos/streams are server-gated end-to-end.
+- **Official Channel 5-Step Verification Gate**: Optional `.env`-configured admin route guiding through sequential Email -> Username -> Password -> 6-digit OTP (SMTP/local dev) -> Secret Word verification.
 - **Minimal Dependency Footprint**: Only `express` and `multer` in `dependencies`, keeping installs fast and auditable (`0` known vulnerabilities).
 
 ---

@@ -1,9 +1,22 @@
 (function () {
+  function getVisitorToken() {
+    try {
+      let tok = localStorage.getItem('lt_visitor_id');
+      if (!tok) {
+        tok = `v_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+        localStorage.setItem('lt_visitor_id', tok);
+      }
+      document.cookie = `lt_visitor=${encodeURIComponent(tok)}; path=/; max-age=31536000; SameSite=Lax`;
+      return tok;
+    } catch { return 'v_anon'; }
+  }
+
   const API = {
     async request(url, opts = {}) {
       const o = { ...opts };
+      o.headers = { 'x-larptube-visitor': getVisitorToken(), ...(o.headers || {}) };
       if (o.body && !(o.body instanceof FormData) && typeof o.body === 'object') {
-        o.headers = { 'Content-Type': 'application/json', ...(o.headers || {}) };
+        o.headers = { 'Content-Type': 'application/json', ...o.headers };
         o.body = JSON.stringify(o.body);
       }
       const r = await fetch(url, o);
@@ -51,9 +64,21 @@
     contentSubTab: 'all',
     customSubTab: 'profile',
     copyrightSubTab: 'overview',
+    analyticsRange: '28d',
+    analyticsSort: 'views',
+    selectedVideoIds: new Set(),
+    theme: (() => { try { return localStorage.getItem('lt_studio_theme') || 'dark'; } catch { return 'dark'; } })(),
     searchQuery: '',
     ports: { mainUrl: 'http://localhost:3000', kidsUrl: 'http://localhost:3001', musicUrl: 'http://localhost:3002', studioUrl: 'http://localhost:3003' }
   };
+
+  function applyTheme(t) {
+    state.theme = t === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', state.theme);
+    const btn = document.getElementById('studioThemeBtn');
+    if (btn) btn.textContent = state.theme === 'light' ? '☀️' : '🌙';
+    try { localStorage.setItem('lt_studio_theme', state.theme); } catch {}
+  }
 
   function openCreateChannelModal(onDone) {
     const body = openModal('Create LarpTube Channel', `
@@ -104,6 +129,73 @@
     let uploadStatusText = existingVideo ? 'Checks complete. Ready.' : '';
     let showMoreDetails = false;
     let thumbMode = 'auto';
+    let uploadPromise = null;
+    let userEditedKeys = new Set();
+
+    function syncFormFieldsToDraft() {
+      if (!draft) return;
+      const mark = (k) => userEditedKeys.add(k);
+      const tEl = card.querySelector('#dTitle');
+      if (tEl) { if (tEl.value !== draft.title) mark('title'); draft.title = tEl.value.trim() || draft.title; }
+      const dEl = card.querySelector('#dDesc');
+      if (dEl) { if (dEl.value !== draft.description) mark('description'); draft.description = dEl.value; }
+      const plSel = card.querySelector('#dPlaylists');
+      if (plSel) { draft.playlistIds = [...plSel.selectedOptions].map((o) => Number(o.value)); mark('playlistIds'); }
+      const kidsRadio = card.querySelector('input[name="dKids"]:checked');
+      if (kidsRadio) { const v = kidsRadio.value === 'yes'; if (v !== Boolean(draft.madeForKids)) mark('madeForKids'); draft.madeForKids = v; }
+      if (draft.madeForKids) {
+        const ka = card.querySelector('#dKidsAge')?.value;
+        const kc = card.querySelector('#dKidsCat')?.value;
+        if (ka) { draft.kidsAgeGroup = ka; mark('kidsAgeGroup'); }
+        if (kc) { draft.kidsCategory = kc; mark('kidsCategory'); }
+      }
+      const ar = card.querySelector('#dAgeRestricted');
+      if (ar) { if (ar.checked !== Boolean(draft.ageRestricted)) mark('ageRestricted'); draft.ageRestricted = ar.checked; }
+      const ck = card.querySelector('#dContentKind')?.value;
+      if (ck && ck !== draft.contentKind) { draft.contentKind = ck; mark('contentKind'); }
+      const cat = card.querySelector('#dCategory')?.value;
+      if (cat && cat !== draft.category) { draft.category = cat; mark('category'); }
+      if (draft.contentKind === 'music') {
+        const ma = card.querySelector('#dMusicArtist')?.value; if (ma !== undefined) { draft.musicArtist = ma; mark('musicArtist'); }
+        const mb = card.querySelector('#dMusicAlbum')?.value; if (mb !== undefined) { draft.musicAlbum = mb; mark('musicAlbum'); }
+        const mg = card.querySelector('#dMusicGenre')?.value; if (mg !== undefined) { draft.musicGenre = mg; mark('musicGenre'); }
+        const ml = card.querySelector('#dMusicLyrics')?.value; if (ml !== undefined) { draft.lyrics = ml; mark('lyrics'); }
+      }
+      const pp = card.querySelector('#dPaidPromo'); if (pp) { draft.paidPromotion = pp.checked; mark('paidPromotion'); }
+      const ai = card.querySelector('input[name="dAi"]:checked'); if (ai) { draft.aiAltered = ai.value === 'yes'; mark('aiAltered'); }
+      const ac = card.querySelector('#dAutoChapters'); if (ac) { draft.allowAutoChapters = ac.checked; mark('allowAutoChapters'); }
+      const tagsEl = card.querySelector('#dTags');
+      if (tagsEl) {
+        const nextTags = tagsEl.value.split(',').map((t) => t.trim()).filter(Boolean);
+        if (nextTags.join(',') !== (draft.tags || []).join(',')) mark('tags');
+        draft.tags = nextTags;
+      }
+      const seoEl = card.querySelector('#dSeoKeywords');
+      if (seoEl) { if (seoEl.value.trim() !== (draft.seoKeywords || '')) mark('seoKeywords'); draft.seoKeywords = seoEl.value.trim(); }
+      const lang = card.querySelector('#dLang')?.value; if (lang) { draft.language = lang; mark('language'); }
+      const lic = card.querySelector('#dLicense')?.value; if (lic) { draft.license = lic; mark('license'); }
+      const rd = card.querySelector('#dRecDate')?.value; if (rd !== undefined) { draft.recordingDate = rd; mark('recordingDate'); }
+      const rl = card.querySelector('#dRecLoc')?.value; if (rl !== undefined) { draft.recordingLocation = rl; mark('recordingLocation'); }
+      const emb = card.querySelector('#dEmbed'); if (emb) { draft.allowEmbedding = emb.checked; mark('allowEmbedding'); }
+      const not = card.querySelector('#dNotify'); if (not) { draft.notifySubscribers = not.checked; mark('notifySubscribers'); }
+      const cm = card.querySelector('#dCommentsMode')?.value; if (cm) { draft.commentsMode = cm; mark('commentsMode'); }
+      const cw = card.querySelector('#dCommentsWho')?.value; if (cw) { draft.commentsWho = cw; mark('commentsWho'); }
+      const sl = card.querySelector('#dShowLikes'); if (sl) { draft.showLikes = sl.checked; mark('showLikes'); }
+      const mo = card.querySelector('#dMembersOnly'); if (mo) { draft.membersOnly = mo.checked; mark('membersOnly'); }
+      const vis = card.querySelector('input[name="vVis"]:checked')?.value;
+      if (vis) { draft.visibility = vis; mark('visibility'); }
+      const prem = card.querySelector('#vPremiere'); if (prem) { draft.premiere = prem.checked; mark('premiere'); }
+      const sch = card.querySelector('#vSchedule')?.value; if (sch !== undefined) { draft.scheduledAt = sch; mark('scheduledAt'); }
+    }
+
+    function mergeDraftPreservingUserEdits(serverVideo) {
+      syncFormFieldsToDraft();
+      const preserved = {};
+      for (const k of userEditedKeys) {
+        if (draft && draft[k] !== undefined) preserved[k] = draft[k];
+      }
+      draft = { ...serverVideo, ...preserved };
+    }
 
     function renderWizard() {
       if (step === 0) {
@@ -115,16 +207,17 @@
             </div>
           </div>
           <div class="wizard-body" style="display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;" id="wzDropZone">
-            <div style="width:128px;height:128px;border-radius:50%;background:#1f1f1f;display:flex;align-items:center;justify-content:center;font-size:48px;margin-bottom:18px;">⬆</div>
+            <div style="width:128px;height:128px;border-radius:50%;background:var(--bg-card);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:48px;margin-bottom:18px;">⬆</div>
             <h3 style="margin:0 0 6px;">Drag and drop video or audio files to upload</h3>
             <p class="muted" style="margin:0 0 20px;">Your videos will be private until you publish them.</p>
             <label class="pill-btn primary" style="height:40px;padding:0 22px;">
               Select files
               <input type="file" id="wzFileInput" accept="video/*,audio/*" hidden />
             </label>
-            <div style="margin-top:20px;display:flex;gap:8px;align-items:center;">
-              <input type="text" id="wzUrlInput" class="input-dark" placeholder="Or paste media URL (/uploads/... or https://...)" style="width:300px;" />
-              <button type="button" class="pill-btn" id="wzUrlInitBtn">Use URL</button>
+            <div style="margin-top:20px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center;">
+              <input type="text" id="wzUrlInput" class="input-dark" placeholder="Or paste media / YouTube / video URL..." style="width:300px;" />
+              <button type="button" class="pill-btn" id="wzUrlInitBtn">Use Direct URL</button>
+              <button type="button" class="pill-btn blue" id="wzYtDlpBtn">⬇ Import URL (yt-dlp)</button>
             </div>
             <p class="muted" style="font-size:12px;margin-top:28px;">By submitting your videos to LarpTube, you confirm you own or have permission to publish this content.</p>
           </div>
@@ -144,14 +237,39 @@
         });
         card.querySelector('#wzUrlInitBtn').addEventListener('click', async () => {
           const url = card.querySelector('#wzUrlInput').value.trim();
-          if (!url) return;
-          const res = await API.post('/api/studio/upload-init', { channelId: state.activeChannel.id, externalUrl: url, contentKind: defaultKind });
-          draft = res.video;
-          uploadPct = 100;
-          uploadStatusText = 'Checks complete. No issues found.';
-          step = 1;
-          renderWizard();
-          await refreshAll();
+          if (!url) return showToast('Enter a URL first', 'error');
+          try {
+            const res = await API.post('/api/studio/upload-init', { channelId: state.activeChannel.id, externalUrl: url, contentKind: defaultKind });
+            draft = res.video;
+            uploadPct = 100;
+            uploadStatusText = 'Checks complete. No issues found.';
+            step = 1;
+            renderWizard();
+            await refreshAll();
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
+        });
+        card.querySelector('#wzYtDlpBtn').addEventListener('click', async () => {
+          const url = card.querySelector('#wzUrlInput').value.trim();
+          if (!url) return showToast('Enter a video page URL first', 'error');
+          const btn = card.querySelector('#wzYtDlpBtn');
+          btn.disabled = true;
+          btn.textContent = 'Downloading...';
+          try {
+            const res = await API.post('/api/studio/upload-url-import', { channelId: state.activeChannel.id, url, contentKind: defaultKind });
+            draft = res.video;
+            uploadPct = 100;
+            uploadStatusText = 'Imported via yt-dlp cleanly.';
+            step = 1;
+            renderWizard();
+            await refreshAll();
+          } catch (err) {
+            showToast(err.message, 'error');
+          } finally {
+            btn.disabled = false;
+            btn.textContent = '⬇ Import URL (yt-dlp)';
+          }
         });
         return;
       }
@@ -274,35 +392,47 @@
       fd.append('contentKind', defaultKind);
       fd.append('media', file);
 
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', '/api/studio/upload-init');
-      xhr.upload.onprogress = (ev) => {
-        if (ev.lengthComputable) {
-          uploadPct = Math.min(98, Math.round((ev.loaded / ev.total) * 100));
-          const footer = card.querySelector('.wizard-footer div');
-          if (footer) footer.textContent = `⬆ 🎞 📝 Uploading ${uploadPct}%...`;
-        }
-      };
-      xhr.onload = async () => {
-        try {
-          const res = JSON.parse(xhr.responseText);
-          if (xhr.status >= 400) throw new Error(res.error || 'Upload failed');
-          draft = res.video;
-          uploadPct = 100;
-          const ckIssues = res.checks?.issues || draft.checks?.issues || [];
-          uploadStatusText = ckIssues.length ? 'Checks complete. Claimed content found.' : 'Checks complete. No issues found.';
-          renderWizard();
-          await refreshAll();
-        } catch (err) {
-          showToast(err.message, 'error');
+      uploadPromise = new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/studio/upload-init');
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable) {
+            uploadPct = Math.min(98, Math.round((ev.loaded / ev.total) * 100));
+            const footer = card.querySelector('.wizard-footer div');
+            if (footer) footer.textContent = `⬆ 🎞 📝 Uploading ${uploadPct}%...`;
+          }
+        };
+        xhr.onload = async () => {
+          try {
+            const res = JSON.parse(xhr.responseText);
+            if (xhr.status >= 400) throw new Error(res.error || 'Upload failed');
+            mergeDraftPreservingUserEdits(res.video);
+            uploadPct = 100;
+            const ckIssues = res.checks?.issues || draft.checks?.issues || [];
+            uploadStatusText = ckIssues.length ? 'Checks complete. Claimed content found.' : 'Checks complete. No issues found.';
+            if (userEditedKeys.size > 0 && draft.videoId !== 'pending') {
+              const upd = await API.put(`/api/studio/videos/${encodeURIComponent(draft.videoId)}`, draft).catch(() => null);
+              if (upd?.video) draft = upd.video;
+            }
+            uploadPromise = null;
+            renderWizard();
+            await refreshAll();
+            resolve(draft);
+          } catch (err) {
+            uploadPromise = null;
+            showToast(err.message, 'error');
+            backdrop.classList.add('hidden');
+            reject(err);
+          }
+        };
+        xhr.onerror = () => {
+          uploadPromise = null;
+          showToast('Upload failed', 'error');
           backdrop.classList.add('hidden');
-        }
-      };
-      xhr.onerror = () => {
-        showToast('Upload failed', 'error');
-        backdrop.classList.add('hidden');
-      };
-      xhr.send(fd);
+          reject(new Error('Upload failed'));
+        };
+        xhr.send(fd);
+      });
     }
 
     function renderStepDetails(left) {
@@ -461,6 +591,7 @@
           </div>
           <label><input type="checkbox" id="dShowLikes" ${draft.showLikes !== false ? 'checked' : ''} /> Show how many viewers like this video</label>
           <label style="display:block;margin-top:8px;"><input type="checkbox" id="dMembersOnly" ${draft.membersOnly ? 'checked' : ''} /> VIP Members-Only Video</label>
+          <label style="display:block;margin-top:8px;"><input type="checkbox" id="dAgeRestricted" ${draft.ageRestricted ? 'checked' : ''} /> Age-restrict video (hidden when Restricted Mode is On)</label>
         </div>
 
         <div class="card" id="dSeoBox" style="margin-top:16px;">
@@ -473,14 +604,7 @@
         </div>
       `;
 
-      const syncTextDraft = () => {
-        const t = left.querySelector('#dTitle')?.value;
-        if (t !== undefined) draft.title = t;
-        const d = left.querySelector('#dDesc')?.value;
-        if (d !== undefined) draft.description = d;
-        const sk = left.querySelector('#dSeoKeywords')?.value;
-        if (sk !== undefined) draft.seoKeywords = sk;
-      };
+      const syncTextDraft = syncFormFieldsToDraft;
 
       async function updateLiveSeo() {
         syncTextDraft();
@@ -517,54 +641,94 @@
       left.querySelector('#dSeoKeywords')?.addEventListener('input', (e) => { draft.seoKeywords = e.target.value; updateLiveSeo(); });
 
       left.querySelector('#dShowMoreBtn').addEventListener('click', () => {
-        syncTextDraft();
+        syncFormFieldsToDraft();
         showMoreDetails = !showMoreDetails;
         renderStepDetails(left);
       });
       left.querySelector('#dContentKind')?.addEventListener('change', (e) => {
         draft.contentKind = e.target.value;
+        userEditedKeys.add('contentKind');
         left.querySelector('#dMusicExtra')?.classList.toggle('hidden', e.target.value !== 'music');
       });
       left.querySelectorAll('input[name="dKids"]').forEach((r) => {
         r.addEventListener('change', () => {
           draft.madeForKids = r.value === 'yes';
+          userEditedKeys.add('madeForKids');
           left.querySelector('#dKidsExtra').classList.toggle('hidden', !draft.madeForKids);
         });
       });
+      left.querySelector('#dThumbAutoBtn')?.addEventListener('click', () => {
+        syncFormFieldsToDraft();
+        thumbMode = 'auto';
+        const cands = draft.thumbnailCandidates || [];
+        if (!cands.length) return showToast('Auto-generated frames will appear after video processing', 'info');
+        const curIdx = cands.indexOf(draft.thumbnail);
+        draft.thumbnail = cands[(curIdx + 1) % cands.length];
+        userEditedKeys.add('thumbnail');
+        renderStepDetails(left);
+      });
       left.querySelectorAll('[data-pick-thumb]').forEach((img) => {
         img.addEventListener('click', () => {
-          syncTextDraft();
+          syncFormFieldsToDraft();
           draft.thumbnail = img.dataset.pickThumb;
+          userEditedKeys.add('thumbnail');
           renderStepDetails(left);
         });
       });
       left.querySelector('#dThumbUpload').addEventListener('change', async (e) => {
         const file = e.target.files?.[0];
-        if (!file || draft.videoId === 'pending') return;
-        const fd = new FormData();
-        fd.append('files', file);
-        const res = await API.post(`/api/studio/videos/${encodeURIComponent(draft.videoId)}/thumbnail`, fd);
-        draft.thumbnail = res.thumbnailUrl;
-        showToast('Thumbnail uploaded!', 'success');
-        renderStepDetails(left);
+        if (!file) return;
+        if (draft.videoId === 'pending' && uploadPromise) {
+          showToast('Waiting for upload to finish...', 'info');
+          await uploadPromise.catch(() => {});
+        }
+        if (draft.videoId === 'pending') return;
+        try {
+          syncFormFieldsToDraft();
+          const fd = new FormData();
+          fd.append('files', file);
+          const res = await API.post(`/api/studio/videos/${encodeURIComponent(draft.videoId)}/thumbnail`, fd);
+          draft.thumbnail = res.thumbnailUrl;
+          userEditedKeys.add('thumbnail');
+          showToast('Thumbnail uploaded!', 'success');
+          renderStepDetails(left);
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
       });
       left.querySelector('#dThumbABUpload').addEventListener('change', async (e) => {
         const files = [...(e.target.files || [])];
-        if (!files.length || draft.videoId === 'pending') return;
-        const fd = new FormData();
-        fd.append('ab', 'true');
-        files.forEach((f) => fd.append('files', f));
-        const res = await API.post(`/api/studio/videos/${encodeURIComponent(draft.videoId)}/thumbnail`, fd);
-        draft.thumbnailAB = res.thumbnailAB || [];
-        showToast(`Uploaded ${draft.thumbnailAB.length} A/B test thumbnails!`, 'success');
-        renderStepDetails(left);
+        if (!files.length) return;
+        if (draft.videoId === 'pending' && uploadPromise) {
+          showToast('Waiting for upload to finish...', 'info');
+          await uploadPromise.catch(() => {});
+        }
+        if (draft.videoId === 'pending') return;
+        try {
+          syncFormFieldsToDraft();
+          const fd = new FormData();
+          fd.append('ab', 'true');
+          files.forEach((f) => fd.append('files', f));
+          const res = await API.post(`/api/studio/videos/${encodeURIComponent(draft.videoId)}/thumbnail`, fd);
+          draft.thumbnailAB = res.thumbnailAB || [];
+          showToast(`Uploaded ${draft.thumbnailAB.length} A/B test thumbnails!`, 'success');
+          renderStepDetails(left);
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
       });
       left.querySelector('#wzReuseBtn').addEventListener('click', () => {
+        syncFormFieldsToDraft();
         const prev = (state.overview?.videos || []).find((v) => v.videoId !== draft.videoId);
         if (!prev) return showToast('No previous video to reuse details from', 'info');
         draft.description = prev.description;
         draft.category = prev.category;
         draft.tags = prev.tags;
+        draft.seoKeywords = prev.seoKeywords || '';
+        draft.language = prev.language || 'English';
+        draft.license = prev.license || 'Standard LarpTube License';
+        draft.commentsMode = prev.commentsMode || 'on';
+        ['description', 'category', 'tags', 'seoKeywords', 'language', 'license', 'commentsMode'].forEach((k) => userEditedKeys.add(k));
         showToast(`Reused details from "${prev.title}"`, 'success');
         renderStepDetails(left);
       });
@@ -743,69 +907,18 @@
     }
 
     async function collectAndSaveCurrentStep() {
-      if (!draft || draft.videoId === 'pending') return;
-      if (step === 1) {
-        draft.title = card.querySelector('#dTitle')?.value.trim() || draft.title;
-        draft.description = card.querySelector('#dDesc')?.value ?? draft.description;
-        const plSel = card.querySelector('#dPlaylists');
-        if (plSel) draft.playlistIds = [...plSel.selectedOptions].map((o) => Number(o.value));
-        const kidsRadio = card.querySelector('input[name="dKids"]:checked');
-        if (kidsRadio) draft.madeForKids = kidsRadio.value === 'yes';
-        if (draft.madeForKids) {
-          draft.kidsAgeGroup = card.querySelector('#dKidsAge')?.value || 'younger';
-          draft.kidsCategory = card.querySelector('#dKidsCat')?.value || 'Explore';
-        }
-        const ck = card.querySelector('#dContentKind')?.value;
-        if (ck) draft.contentKind = ck;
-        const cat = card.querySelector('#dCategory')?.value;
-        if (cat) draft.category = cat;
-        if (draft.contentKind === 'music') {
-          draft.musicArtist = card.querySelector('#dMusicArtist')?.value ?? draft.musicArtist;
-          draft.musicAlbum = card.querySelector('#dMusicAlbum')?.value ?? draft.musicAlbum;
-          draft.musicGenre = card.querySelector('#dMusicGenre')?.value ?? draft.musicGenre;
-          draft.lyrics = card.querySelector('#dMusicLyrics')?.value ?? draft.lyrics;
-        }
-        const pp = card.querySelector('#dPaidPromo');
-        if (pp) draft.paidPromotion = pp.checked;
-        const ai = card.querySelector('input[name="dAi"]:checked');
-        if (ai) draft.aiAltered = ai.value === 'yes';
-        const ac = card.querySelector('#dAutoChapters');
-        if (ac) draft.allowAutoChapters = ac.checked;
-        const tagsVal = card.querySelector('#dTags')?.value;
-        if (tagsVal !== undefined) draft.tags = tagsVal.split(',').map((t) => t.trim()).filter(Boolean);
-        const seoKw = card.querySelector('#dSeoKeywords')?.value;
-        if (seoKw !== undefined) draft.seoKeywords = seoKw.trim();
-        const lang = card.querySelector('#dLang')?.value;
-        if (lang) draft.language = lang;
-        const lic = card.querySelector('#dLicense')?.value;
-        if (lic) draft.license = lic;
-        const rd = card.querySelector('#dRecDate')?.value;
-        if (rd !== undefined) draft.recordingDate = rd;
-        const rl = card.querySelector('#dRecLoc')?.value;
-        if (rl !== undefined) draft.recordingLocation = rl;
-        const emb = card.querySelector('#dEmbed');
-        if (emb) draft.allowEmbedding = emb.checked;
-        const not = card.querySelector('#dNotify');
-        if (not) draft.notifySubscribers = not.checked;
-        const cm = card.querySelector('#dCommentsMode')?.value;
-        if (cm) draft.commentsMode = cm;
-        const cw = card.querySelector('#dCommentsWho')?.value;
-        if (cw) draft.commentsWho = cw;
-        const sl = card.querySelector('#dShowLikes');
-        if (sl) draft.showLikes = sl.checked;
-        const mo = card.querySelector('#dMembersOnly');
-        if (mo) draft.membersOnly = mo.checked;
-      } else if (step === 4) {
-        const vis = card.querySelector('input[name="vVis"]:checked')?.value;
-        if (vis) draft.visibility = vis;
-        const prem = card.querySelector('#vPremiere');
-        if (prem) draft.premiere = prem.checked;
-        const sch = card.querySelector('#vSchedule')?.value;
-        if (sch !== undefined) draft.scheduledAt = sch;
+      syncFormFieldsToDraft();
+      if (draft?.videoId === 'pending' && uploadPromise) {
+        showToast('Waiting for media upload to finish...', 'info');
+        await uploadPromise;
       }
-
-      const res = await API.put(`/api/studio/videos/${encodeURIComponent(draft.videoId)}`, draft);
-      draft = res.video;
+      if (!draft || draft.videoId === 'pending') return;
+      try {
+        const res = await API.put(`/api/studio/videos/${encodeURIComponent(draft.videoId)}`, draft);
+        draft = res.video;
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
     }
 
     renderWizard();
@@ -1336,12 +1449,16 @@
         `;
       }
 
-      card.querySelector('#stSetSaveBtn').addEventListener('click', async () => {
-        await API.put('/api/studio/settings', { channelId: state.activeChannel.id, studioSettings: cfg });
-        showToast('Studio Settings saved!', 'success');
-        closeFn();
-        await refreshAll();
-      });
+      if (card.querySelector('#stSetSaveBtn')) {
+        card.querySelector('#stSetSaveBtn').addEventListener('click', async () => {
+          try {
+            await API.put('/api/studio/settings', { channelId: state.activeChannel.id, studioSettings: cfg });
+            showToast('Studio Settings saved!', 'success');
+            closeFn();
+            await refreshAll();
+          } catch (err) { showToast(err.message, 'error'); }
+        });
+      }
     }
 
     render();
@@ -1358,7 +1475,7 @@
     state.activeChannel = state.channels.find((c) => c.id === mine.activeChannelId) || state.channels[0] || null;
     if (state.activeChannel) {
       const [ov, cp] = await Promise.all([
-        API.get(`/api/studio/overview?channelId=${encodeURIComponent(state.activeChannel.id)}`),
+        API.get(`/api/studio/overview?channelId=${encodeURIComponent(state.activeChannel.id)}&range=${encodeURIComponent(state.analyticsRange)}`),
         API.get(`/api/studio/copyright?channelId=${encodeURIComponent(state.activeChannel.id)}`).catch(() => null)
       ]);
       state.overview = ov;
@@ -1590,10 +1707,14 @@
 
     if (state.activeTab === 'dashboard') {
       const latest = allVideos[0];
+      const rangeLabels = { '7d': 'Last 7 days', '28d': 'Last 28 days', '90d': 'Last 90 days', '365d': 'Last 365 days', all: 'Lifetime' };
       main.innerHTML = `
         <div class="dash-header">
           <h1>Channel dashboard</h1>
-          <div class="dash-quick-icons">
+          <div class="dash-quick-icons" style="align-items:center;">
+            <select id="dashRangeSel" class="select-dark" style="width:auto;height:34px;font-size:12px;">
+              ${Object.entries(rangeLabels).map(([k, lbl]) => `<option value="${k}" ${state.analyticsRange === k ? 'selected' : ''}>${lbl}</option>`).join('')}
+            </select>
             <button type="button" class="icon-btn" id="dashUploadBtn" title="Upload videos">⬆</button>
             <button type="button" class="icon-btn" id="dashLiveBtn" title="Go live">📡</button>
             <button type="button" class="icon-btn" id="dashPostBtn" title="Create post">📝</button>
@@ -1622,7 +1743,7 @@
               <div class="muted" style="font-size:12px;">Current subscribers</div>
               <div style="font-size:30px;font-weight:700;margin:4px 0 14px;">${stats.subscribersCount || 0}</div>
               <div style="border-top:1px solid var(--border);padding-top:12px;">
-                <strong>Summary</strong> <span class="muted" style="font-size:12px;">Last 28 days</span>
+                <strong>Summary</strong> <span class="muted" style="font-size:12px;">${esc({ '7d': 'Last 7 days', '28d': 'Last 28 days', '90d': 'Last 90 days', '365d': 'Last 365 days', all: 'Lifetime' }[state.analyticsRange] || 'Last 28 days')}</span>
                 <div style="display:flex;justify-content:space-between;margin-top:8px;"><span>Views</span><strong>${stats.totalViews || 0}</strong></div>
                 <div style="display:flex;justify-content:space-between;margin-top:6px;"><span>Watch time (hours)</span><strong>${esc(stats.watchTimeHours || '0.00')}</strong></div>
               </div>
@@ -1654,6 +1775,10 @@
           </div>
         </div>
       `;
+      main.querySelector('#dashRangeSel')?.addEventListener('change', async (e) => {
+        state.analyticsRange = e.target.value;
+        await refreshAll();
+      });
       main.querySelector('#dashUploadBtn').addEventListener('click', () => openUploadWizard(null, 'video'));
       main.querySelector('#dashLiveBtn').addEventListener('click', () => openUploadWizard(null, 'live'));
       main.querySelector('#dashPostBtn').addEventListener('click', () => openQuickPostModal());
@@ -1670,6 +1795,8 @@
         { id: 'kids', label: 'LT Kids' }
       ];
       const filtered = allVideos.filter((v) => state.contentSubTab === 'all' || (state.contentSubTab === 'kids' ? v.isKids : v.contentKind === state.contentSubTab));
+      const allSelected = filtered.length > 0 && filtered.every((v) => state.selectedVideoIds.has(v.videoId));
+      const selectedList = [...state.selectedVideoIds].filter((id) => filtered.some((v) => v.videoId === id));
       main.innerHTML = `
         <div class="dash-header">
           <h1>Channel content</h1>
@@ -1678,13 +1805,27 @@
         <div class="subtabs">
           ${subTabs.map((t) => `<button type="button" class="subtab ${state.contentSubTab === t.id ? 'active' : ''}" data-csub="${t.id}">${t.label}</button>`).join('')}
         </div>
+        ${selectedList.length ? `
+          <div class="bulk-toolbar">
+            <strong>${selectedList.length} selected</strong>
+            <select id="bulkVisSel" class="select-dark" style="width:auto;height:30px;font-size:12px;">
+              <option value="public">Public</option>
+              <option value="unlisted">Unlisted</option>
+              <option value="private">Private</option>
+            </select>
+            <button type="button" class="pill-btn" id="bulkVisApplyBtn" style="height:30px;font-size:12px;">Set Visibility</button>
+            <button type="button" class="pill-btn" id="bulkDelApplyBtn" style="height:30px;font-size:12px;color:#ff6b6b;">🗑 Delete Selected</button>
+            <button type="button" class="pill-btn" id="bulkClearSelBtn" style="height:30px;font-size:12px;">Clear</button>
+          </div>
+        ` : ''}
         <div class="card" style="overflow-x:auto;">
           ${filtered.length ? `
             <table class="studio-table">
-              <thead><tr><th>Video</th><th>Visibility</th><th>Restrictions</th><th>Date</th><th>Views</th><th>Actions</th></tr></thead>
+              <thead><tr><th style="width:28px;"><input type="checkbox" id="bulkSelectAllChk" ${allSelected ? 'checked' : ''} aria-label="Select all" /></th><th>Video</th><th>Visibility</th><th>Restrictions</th><th>Date</th><th>Views</th><th>Actions</th></tr></thead>
               <tbody>
                 ${filtered.map((v) => `
                   <tr>
+                    <td><input type="checkbox" data-bulk-vid="${esc(v.videoId)}" ${state.selectedVideoIds.has(v.videoId) ? 'checked' : ''} aria-label="Select video" /></td>
                     <td>
                       <div style="display:flex;gap:12px;align-items:center;">
                         <img src="${esc(v.thumbnail)}" alt="" style="width:96px;height:54px;object-fit:cover;border-radius:6px;background:#111;" />
@@ -1719,6 +1860,54 @@
           ` : `<p class="muted">No content in this category yet. Click <b>+ Upload videos</b> to open the 4-step Upload Wizard.</p>`}
         </div>
       `;
+      main.querySelector('#bulkSelectAllChk')?.addEventListener('change', (e) => {
+        if (e.target.checked) filtered.forEach((v) => state.selectedVideoIds.add(v.videoId));
+        else filtered.forEach((v) => state.selectedVideoIds.delete(v.videoId));
+        renderMain();
+      });
+      main.querySelectorAll('[data-bulk-vid]').forEach((chk) => {
+        chk.addEventListener('change', () => {
+          if (chk.checked) state.selectedVideoIds.add(chk.dataset.bulkVid);
+          else state.selectedVideoIds.delete(chk.dataset.bulkVid);
+          renderMain();
+        });
+      });
+      main.querySelector('#bulkClearSelBtn')?.addEventListener('click', () => {
+        state.selectedVideoIds.clear();
+        renderMain();
+      });
+      main.querySelector('#bulkVisApplyBtn')?.addEventListener('click', async () => {
+        try {
+          const visibility = main.querySelector('#bulkVisSel').value;
+          const res = await API.post('/api/studio/videos/bulk', {
+            channelId: ch.id, videoIds: selectedList, action: 'visibility', visibility
+          });
+          showToast(`Updated ${res.affected || selectedList.length} video(s) to ${visibility}`, 'success');
+          state.selectedVideoIds.clear();
+          await refreshAll();
+        } catch (err) { showToast(err.message, 'error'); }
+      });
+      main.querySelector('#bulkDelApplyBtn')?.addEventListener('click', () => {
+        const body = openModal('Delete Selected Videos?', `
+          <p style="margin-top:0;">Permanently delete <strong>${selectedList.length}</strong> selected video(s)? This removes their video files, subtitles, and comments.</p>
+          <div style="display:flex;justify-content:flex-end;gap:10px;">
+            <button type="button" class="pill-btn" id="blkDelCancel">Cancel</button>
+            <button type="button" class="pill-btn" id="blkDelOk" style="background:#d93025;color:#fff;">🗑 Delete ${selectedList.length}</button>
+          </div>
+        `);
+        body.querySelector('#blkDelCancel').addEventListener('click', closeModal);
+        body.querySelector('#blkDelOk').addEventListener('click', async () => {
+          try {
+            const res = await API.post('/api/studio/videos/bulk', {
+              channelId: ch.id, videoIds: selectedList, action: 'delete'
+            });
+            closeModal();
+            showToast(`Deleted ${res.affected || selectedList.length} video(s)`, 'success');
+            state.selectedVideoIds.clear();
+            await refreshAll();
+          } catch (err) { showToast(err.message, 'error'); }
+        });
+      });
       main.querySelector('#cntUploadBtn').addEventListener('click', () => openUploadWizard(null, state.contentSubTab === 'all' ? 'video' : state.contentSubTab));
       main.querySelectorAll('[data-csub]').forEach((b) => b.addEventListener('click', () => { state.contentSubTab = b.dataset.csub; renderMain(); }));
       main.querySelectorAll('[data-wz-edit]').forEach((b) => b.addEventListener('click', () => {
@@ -1741,16 +1930,20 @@
           </div>
         `);
         body.querySelector('#stPromOnBtn').addEventListener('click', async () => {
-          await API.post(`/api/videos/${encodeURIComponent(vidId)}/promote`, { promoted: true, headline: body.querySelector('#stPromHead').value });
-          closeModal();
-          showToast('Video promoted across LarpTube!', 'success');
-          await refreshAll();
+          try {
+            await API.post(`/api/videos/${encodeURIComponent(vidId)}/promote`, { promoted: true, headline: body.querySelector('#stPromHead').value });
+            closeModal();
+            showToast('Video promoted across LarpTube!', 'success');
+            await refreshAll();
+          } catch (err) { showToast(err.message, 'error'); }
         });
         body.querySelector('#stPromOffBtn')?.addEventListener('click', async () => {
-          await API.post(`/api/videos/${encodeURIComponent(vidId)}/promote`, { promoted: false });
-          closeModal();
-          showToast('Promotion paused', 'info');
-          await refreshAll();
+          try {
+            await API.post(`/api/videos/${encodeURIComponent(vidId)}/promote`, { promoted: false });
+            closeModal();
+            showToast('Promotion paused', 'info');
+            await refreshAll();
+          } catch (err) { showToast(err.message, 'error'); }
         });
       }));
       main.querySelectorAll('[data-cnt-del]').forEach((b) => b.addEventListener('click', () => {
@@ -1766,53 +1959,197 @@
         `);
         body.querySelector('#stDelCancelBtn').addEventListener('click', closeModal);
         body.querySelector('#stDelConfirmBtn').addEventListener('click', async () => {
-          await API.del(`/api/studio/videos/${encodeURIComponent(vidId)}`);
-          closeModal();
-          showToast(`Deleted "${vidObj.title}"`, 'success');
-          await refreshAll();
+          try {
+            await API.del(`/api/studio/videos/${encodeURIComponent(vidId)}`);
+            closeModal();
+            showToast(`Deleted "${vidObj.title}"`, 'success');
+            await refreshAll();
+          } catch (err) { showToast(err.message, 'error'); }
         });
       }));
     } else if (state.activeTab === 'analytics') {
+      const series = Array.isArray(ov.series) ? ov.series : (Array.isArray(stats.series) ? stats.series : []);
+      const maxViews = Math.max(1, ...series.map((d) => Number(d.views || 0)));
+      const sortedTop = [...allVideos].sort((a, b) =>
+        state.analyticsSort === 'watch'
+          ? (b.watchSeconds || 0) - (a.watchSeconds || 0)
+          : (b.views || 0) - (a.views || 0)
+      );
+      const barW = 36;
+      const chartW = Math.max(520, series.length * 46 + 40);
+      const chartH = 160;
+      const svgBars = series.map((pt, idx) => {
+        const v = Number(pt.views || 0);
+        const h = Math.max(v > 0 ? 8 : 3, Math.round((v / maxViews) * (chartH - 36)));
+        const x = 20 + idx * 46;
+        const y = chartH - 22 - h;
+        return `
+          <g>
+            <rect x="${x}" y="${y}" width="${barW}" height="${h}" rx="5" fill="var(--blue)" opacity="${v > 0 ? '0.9' : '0.28'}"></rect>
+            ${v > 0 ? `<text x="${x + barW / 2}" y="${y - 4}" text-anchor="middle" font-size="10" fill="currentColor">${v}</text>` : ''}
+            <text x="${x + barW / 2}" y="${chartH - 6}" text-anchor="middle" font-size="10" fill="var(--muted)">${esc(pt.label || '')}</text>
+          </g>
+        `;
+      }).join('');
+
       main.innerHTML = `
-        <h1>Channel analytics</h1>
+        <div class="dash-header">
+          <h1>Channel analytics</h1>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <select id="anRangeSel" class="select-dark" style="width:auto;height:34px;font-size:12px;">
+              <option value="7d" ${state.analyticsRange === '7d' ? 'selected' : ''}>Last 7 days</option>
+              <option value="28d" ${state.analyticsRange === '28d' ? 'selected' : ''}>Last 28 days</option>
+              <option value="90d" ${state.analyticsRange === '90d' ? 'selected' : ''}>Last 90 days</option>
+              <option value="365d" ${state.analyticsRange === '365d' ? 'selected' : ''}>Last 365 days</option>
+              <option value="all" ${state.analyticsRange === 'all' ? 'selected' : ''}>Lifetime</option>
+            </select>
+            <select id="anSortSel" class="select-dark" style="width:auto;height:34px;font-size:12px;">
+              <option value="views" ${state.analyticsSort === 'views' ? 'selected' : ''}>Sort Top Content: Views</option>
+              <option value="watch" ${state.analyticsSort === 'watch' ? 'selected' : ''}>Sort Top Content: Watch Time</option>
+            </select>
+          </div>
+        </div>
         <div class="dash-grid" style="margin-bottom:20px;">
           <div class="card"><div class="muted">Views</div><div style="font-size:28px;font-weight:700;">${stats.totalViews || 0}</div></div>
           <div class="card"><div class="muted">Watch time (hours)</div><div style="font-size:28px;font-weight:700;">${esc(stats.watchTimeHours || '0.00')}</div></div>
           <div class="card"><div class="muted">Subscribers</div><div style="font-size:28px;font-weight:700;">${stats.subscribersCount || 0}</div></div>
           <div class="card"><div class="muted">Likes</div><div style="font-size:28px;font-weight:700;">${stats.totalLikes || 0}</div></div>
         </div>
+        <div class="card" style="margin-bottom:20px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <h3 style="margin:0;">14-Day Views Trend</h3>
+            <span class="muted" style="font-size:12px;">Qualified views (&ge; 3% watch threshold)</span>
+          </div>
+          <div class="analytics-chart-wrap">
+            ${series.length
+              ? `<svg viewBox="0 0 ${chartW} ${chartH}" width="${chartW}" height="${chartH}" role="img" aria-label="14-day views chart">${svgBars}</svg>`
+              : `<p class="muted">No analytics points recorded yet.</p>`}
+          </div>
+        </div>
         <div class="card">
           <h3>Top Content</h3>
           <table class="studio-table">
             <thead><tr><th>Title</th><th>Type</th><th>Views</th><th>Watch Time</th></tr></thead>
             <tbody>
-              ${allVideos.map((v) => `<tr><td>${esc(v.title)}</td><td>${esc(v.contentKind)}</td><td>${v.views}</td><td>${(v.watchSeconds / 60).toFixed(1)} min</td></tr>`).join('')}
+              ${sortedTop.map((v) => `<tr><td>${esc(v.title)}</td><td>${esc(v.contentKind)}</td><td>${v.views}</td><td>${(v.watchSeconds / 60).toFixed(1)} min</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No videos in selected window.</td></tr>'}
             </tbody>
           </table>
         </div>
       `;
+      main.querySelector('#anRangeSel')?.addEventListener('change', async (e) => {
+        state.analyticsRange = e.target.value;
+        await refreshAll();
+      });
+      main.querySelector('#anSortSel')?.addEventListener('change', (e) => {
+        state.analyticsSort = e.target.value;
+        renderMain();
+      });
     } else if (state.activeTab === 'community') {
+      const posts = ov.posts || [];
       main.innerHTML = `
-        <div class="dash-header"><h1>Community & Comments</h1><button type="button" class="pill-btn primary" id="cmNewPostBtn">+ Create Post</button></div>
-        <div class="card">
-          <h3>Viewer Comments</h3>
-          ${comments.length ? comments.map((c) => `
-            <div style="padding:12px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:12px;">
-              <div>
-                <strong>${esc(c.author_name)}</strong> <span class="muted" style="font-size:12px;">on ${esc(c.target_title || 'Post')}</span>
-                <div>${esc(c.content)}</div>
+        <div class="dash-header"><h1>Community &amp; Comments</h1><button type="button" class="pill-btn primary" id="cmNewPostBtn">+ Create Post</button></div>
+        <div class="dash-grid">
+          <div class="card">
+            <h3>Community Posts (${posts.length})</h3>
+            ${posts.length ? posts.map((p) => `
+              <div style="padding:10px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:12px;align-items:flex-start;">
+                <div style="min-width:0;flex:1;">
+                  <div style="display:flex;gap:6px;align-items:center;margin-bottom:4px;">
+                    <span class="status-pill">${esc((p.postType || 'text').toUpperCase())}</span>
+                    <span class="status-pill">${esc(p.status || 'published')}</span>
+                    ${p.membersOnly ? `<span class="status-pill warn">VIP</span>` : ''}
+                    <span class="muted" style="font-size:11px;">👍 ${p.likes || 0}</span>
+                  </div>
+                  <div style="word-break:break-word;">${esc(p.content || '(Attachment post)')}</div>
+                </div>
+                <div style="display:flex;gap:6px;flex-shrink:0;">
+                  <button type="button" class="pill-btn" data-st-edit-post="${esc(p.id)}" style="height:28px;font-size:12px;">Edit</button>
+                  <button type="button" class="pill-btn" data-st-del-post="${esc(p.id)}" style="height:28px;font-size:12px;color:#ff6b6b;">🗑</button>
+                </div>
               </div>
-              <div style="display:flex;gap:6px;">
-                <button type="button" class="pill-btn" data-c-heart="${esc(c.id)}" style="height:28px;">${c.hearted ? '❤️' : '🤍'}</button>
-                <button type="button" class="pill-btn" data-c-del="${esc(c.id)}" style="height:28px;">🗑</button>
+            `).join('') : `<p class="muted">No community posts yet.</p>`}
+          </div>
+
+          <div class="card">
+            <h3>Viewer Comments (${comments.length})</h3>
+            ${comments.length ? comments.map((c) => `
+              <div style="padding:12px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:12px;">
+                <div style="min-width:0;flex:1;">
+                  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                    <strong>${esc(c.author_name)}</strong>
+                    <span class="muted" style="font-size:12px;">on ${esc(c.target_title || 'Post')}</span>
+                    ${c.status === 'held' ? `<span class="status-pill warn">Held for review</span>` : ''}
+                  </div>
+                  <div>${esc(c.content || '[Image/GIF]')}</div>
+                </div>
+                <div style="display:flex;gap:6px;flex-shrink:0;">
+                  ${c.status === 'held' ? `<button type="button" class="pill-btn primary" data-c-approve="${esc(c.id)}" style="height:28px;font-size:12px;">Approve</button>` : ''}
+                  <button type="button" class="pill-btn" data-c-heart="${esc(c.id)}" style="height:28px;">${c.hearted ? '❤️' : '🤍'}</button>
+                  <button type="button" class="pill-btn" data-c-del="${esc(c.id)}" style="height:28px;">🗑</button>
+                </div>
               </div>
-            </div>
-          `).join('') : `<p class="muted">No comments yet.</p>`}
+            `).join('') : `<p class="muted">No comments yet.</p>`}
+          </div>
         </div>
       `;
       main.querySelector('#cmNewPostBtn').addEventListener('click', openQuickPostModal);
-      main.querySelectorAll('[data-c-heart]').forEach((b) => b.addEventListener('click', async () => { await API.post(`/api/comments/${encodeURIComponent(b.dataset.cHeart)}/heart`, {}); await refreshAll(); }));
-      main.querySelectorAll('[data-c-del]').forEach((b) => b.addEventListener('click', async () => { await API.del(`/api/comments/${encodeURIComponent(b.dataset.cDel)}`); await refreshAll(); }));
+      main.querySelectorAll('[data-st-edit-post]').forEach((b) => b.addEventListener('click', () => {
+        const p = posts.find((x) => x.id === b.dataset.stEditPost);
+        if (!p) return;
+        const body = openModal('Edit Community Post', `
+          <div class="field-group"><label>Content</label><textarea id="epContent" class="textarea-dark" rows="4">${esc(p.content || '')}</textarea></div>
+          <div class="field-group"><label>Status</label>
+            <select id="epStatus" class="select-dark">
+              <option value="published" ${p.status === 'published' ? 'selected' : ''}>Published</option>
+              <option value="archived" ${p.status === 'archived' ? 'selected' : ''}>Archived</option>
+            </select>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <button type="button" class="pill-btn" id="epCancelBtn">Cancel</button>
+            <button type="button" class="pill-btn primary" id="epSaveBtn">Save</button>
+          </div>
+        `);
+        body.querySelector('#epCancelBtn').addEventListener('click', closeModal);
+        body.querySelector('#epSaveBtn').addEventListener('click', async () => {
+          try {
+            await API.put(`/api/posts/${encodeURIComponent(p.id)}`, {
+              content: body.querySelector('#epContent').value,
+              status: body.querySelector('#epStatus').value
+            });
+            closeModal();
+            showToast('Post updated!', 'success');
+            await refreshAll();
+          } catch (err) { showToast(err.message, 'error'); }
+        });
+      }));
+      main.querySelectorAll('[data-st-del-post]').forEach((b) => b.addEventListener('click', async () => {
+        if (!window.confirm('Delete this community post permanently?')) return;
+        try {
+          await API.del(`/api/posts/${encodeURIComponent(b.dataset.stDelPost)}`);
+          showToast('Post deleted', 'success');
+          await refreshAll();
+        } catch (err) { showToast(err.message, 'error'); }
+      }));
+      main.querySelectorAll('[data-c-approve]').forEach((b) => b.addEventListener('click', async () => {
+        try {
+          await API.post(`/api/comments/${encodeURIComponent(b.dataset.cApprove)}/approve`, {});
+          showToast('Comment approved!', 'success');
+          await refreshAll();
+        } catch (err) { showToast(err.message, 'error'); }
+      }));
+      main.querySelectorAll('[data-c-heart]').forEach((b) => b.addEventListener('click', async () => {
+        try {
+          await API.post(`/api/comments/${encodeURIComponent(b.dataset.cHeart)}/heart`, {});
+          await refreshAll();
+        } catch (err) { showToast(err.message, 'error'); }
+      }));
+      main.querySelectorAll('[data-c-del]').forEach((b) => b.addEventListener('click', async () => {
+        if (!window.confirm('Delete this comment permanently?')) return;
+        try {
+          await API.del(`/api/comments/${encodeURIComponent(b.dataset.cDel)}`);
+          await refreshAll();
+        } catch (err) { showToast(err.message, 'error'); }
+      }));
     } else if (state.activeTab === 'subtitles') {
       main.innerHTML = `
         <h1>Channel subtitles</h1>
@@ -1978,11 +2315,15 @@
           const id = b.dataset.cpId;
           let note = '';
           if (action === 'dispute' || action === 'appeal') {
-            note = window.prompt(`Enter ${action} explanation:`) || `Creator submitted ${action}`;
+            const inp = window.prompt(`Enter ${action} explanation:`);
+            if (inp === null) return;
+            note = inp.trim() || `Creator submitted ${action}`;
           }
-          await API.put(`/api/studio/copyright/${encodeURIComponent(id)}`, { action, note });
-          showToast(`Updated record (${action})`, 'success');
-          await refreshAll();
+          try {
+            await API.put(`/api/studio/copyright/${encodeURIComponent(id)}`, { action, note });
+            showToast(`Updated record (${action})`, 'success');
+            await refreshAll();
+          } catch (err) { showToast(err.message, 'error'); }
         });
       });
     } else if (state.activeTab === 'earn') {
@@ -2062,17 +2403,22 @@
       main.querySelector('#earnWizardBtn').addEventListener('click', () => openMembershipSetupWizard(ch));
       ['#perkMemToggle', '#perkSuperChatToggle', '#perkSuperThanksToggle'].forEach((sel) => {
         main.querySelector(sel)?.addEventListener('change', async () => {
-          await API.put('/api/studio/settings', {
-            channelId: ch.id,
-            studioSettings: {
-              supporterPerks: {
-                membershipsEnabled: main.querySelector('#perkMemToggle').checked,
-                superChatEnabled: main.querySelector('#perkSuperChatToggle').checked,
-                superThanksEnabled: main.querySelector('#perkSuperThanksToggle').checked
-              }
+          try {
+            const nextPerks = {
+              membershipsEnabled: main.querySelector('#perkMemToggle').checked,
+              superChatEnabled: main.querySelector('#perkSuperChatToggle').checked,
+              superThanksEnabled: main.querySelector('#perkSuperThanksToggle').checked
+            };
+            await API.put('/api/studio/settings', {
+              channelId: ch.id,
+              studioSettings: { supporterPerks: nextPerks }
+            });
+            if (state.activeChannel?.studioSettings) {
+              state.activeChannel.studioSettings.supporterPerks = nextPerks;
             }
-          });
-          showToast('Saved supporter perk setting', 'success');
+            showToast('Saved supporter perk setting', 'success');
+            await refreshAll();
+          } catch (err) { showToast(err.message, 'error'); }
         });
       });
       main.querySelector('#earnSaveBtn').addEventListener('click', async () => {
@@ -2165,6 +2511,10 @@
                     <div style="display:grid;gap:4px;font-size:12px;">
                       <label style="cursor:pointer;"><input type="radio" name="wmTiming" value="end" ${ch.watermarkTiming === 'end' ? 'checked' : ''} /> End of video</label>
                       <label style="cursor:pointer;"><input type="radio" name="wmTiming" value="custom" ${ch.watermarkTiming === 'custom' ? 'checked' : ''} /> Custom start time</label>
+                      <div style="display:flex;align-items:center;gap:6px;padding-left:18px;">
+                        <span class="muted">Start (sec):</span>
+                        <input type="number" id="custWmStart" class="input-dark" min="0" value="${Number(ch.watermarkStartSeconds ?? 5)}" style="width:76px;padding:4px 8px;font-size:12px;" />
+                      </div>
                       <label style="cursor:pointer;"><input type="radio" name="wmTiming" value="entire" ${(ch.watermarkTiming || 'entire') === 'entire' ? 'checked' : ''} /> Entire video</label>
                     </div>
                   </div>
@@ -2231,8 +2581,10 @@
       }
 
       function pickAndCropMedia(id, field) {
-        const f = subBody.querySelector(id)?.files?.[0];
+        const inp = subBody.querySelector(id);
+        const f = inp?.files?.[0];
         if (!f) return;
+        inp.value = '';
         openStudioImageCropperModal(f, field, ch.id);
       }
       subBody.querySelector('#custAv')?.addEventListener('change', () => pickAndCropMedia('#custAv', 'avatar'));
@@ -2240,10 +2592,12 @@
       subBody.querySelector('#custWat')?.addEventListener('change', () => pickAndCropMedia('#custWat', 'watermark'));
       subBody.querySelectorAll('[data-rm-media]').forEach((btn) => {
         btn.addEventListener('click', async () => {
-          const fld = btn.dataset.rmMedia;
-          await API.del(`/api/channels/${encodeURIComponent(ch.id)}/media?field=${encodeURIComponent(fld)}`);
-          showToast(`Removed channel ${fld}`, 'info');
-          await refreshAll();
+          try {
+            const fld = btn.dataset.rmMedia;
+            await API.del(`/api/channels/${encodeURIComponent(ch.id)}/media?field=${encodeURIComponent(fld)}`);
+            showToast(`Removed channel ${fld}`, 'info');
+            await refreshAll();
+          } catch (err) { showToast(err.message, 'error'); }
         });
       });
       subBody.querySelector('#custCopyUrlBtn')?.addEventListener('click', () => {
@@ -2252,46 +2606,58 @@
       });
       subBody.querySelector('#custDelBtn')?.addEventListener('click', async () => {
         if (!window.confirm(`Delete channel "${ch.name}"?`)) return;
-        await API.del(`/api/channels/${encodeURIComponent(ch.id)}`);
-        showToast('Channel deleted');
-        await refreshAll();
+        try {
+          await API.del(`/api/channels/${encodeURIComponent(ch.id)}`);
+          showToast('Channel deleted');
+          await refreshAll();
+        } catch (err) { showToast(err.message, 'error'); }
       });
 
       main.querySelector('#custPublishBtn').addEventListener('click', async () => {
-        const payload = {};
-        if (state.customSubTab === 'profile') {
-          const links = (subBody.querySelector('#custLinks')?.value || '').split('\n').map((l) => {
-            const [title, url] = l.split('|').map((s) => s.trim());
-            return url ? { title: title || url, url } : null;
-          }).filter(Boolean);
-          payload.name = subBody.querySelector('#custName').value.trim();
-          payload.handle = subBody.querySelector('#custHandle').value.trim();
-          payload.bio = subBody.querySelector('#custBio').value;
-          payload.contactEmail = subBody.querySelector('#custEmail').value.trim();
-          payload.watermarkTiming = subBody.querySelector('input[name="wmTiming"]:checked')?.value || 'entire';
-          payload.links = links;
-        } else {
-          payload.featuredVideoId = subBody.querySelector('#custTrailerVid')?.value || '';
-          payload.returningVideoId = subBody.querySelector('#custReturnVid')?.value || '';
-          payload.layout = {
-            show_for_you_shelf: subBody.querySelector('#custForYou')?.checked !== false,
-            show_uploads_shelf: subBody.querySelector('#custUp')?.checked !== false,
-            show_shorts_shelf: subBody.querySelector('#custSh')?.checked !== false,
-            show_playlists_shelf: subBody.querySelector('#custPl')?.checked !== false,
-            show_music_shelf: subBody.querySelector('#custMu')?.checked !== false,
-            show_posts_shelf: subBody.querySelector('#custPo')?.checked !== false
-          };
-        }
-        await API.put(`/api/channels/${encodeURIComponent(ch.id)}`, payload);
-        showToast('Channel customization published!', 'success');
-        await refreshAll();
+        try {
+          const payload = {};
+          if (state.customSubTab === 'profile') {
+            const links = (subBody.querySelector('#custLinks')?.value || '').split('\n').map((l) => {
+              const [title, url] = l.split('|').map((s) => s.trim());
+              return url ? { title: title || url, url } : null;
+            }).filter(Boolean);
+            payload.name = subBody.querySelector('#custName').value.trim();
+            payload.handle = subBody.querySelector('#custHandle').value.trim();
+            payload.bio = subBody.querySelector('#custBio').value;
+            payload.contactEmail = subBody.querySelector('#custEmail').value.trim();
+            payload.watermarkTiming = subBody.querySelector('input[name="wmTiming"]:checked')?.value || 'entire';
+            payload.watermarkStartSeconds = Math.max(0, Number(subBody.querySelector('#custWmStart')?.value || 0));
+            payload.links = links;
+          } else {
+            payload.featuredVideoId = subBody.querySelector('#custTrailerVid')?.value || '';
+            payload.returningVideoId = subBody.querySelector('#custReturnVid')?.value || '';
+            payload.layout = {
+              show_for_you_shelf: subBody.querySelector('#custForYou')?.checked !== false,
+              show_uploads_shelf: subBody.querySelector('#custUp')?.checked !== false,
+              show_shorts_shelf: subBody.querySelector('#custSh')?.checked !== false,
+              show_playlists_shelf: subBody.querySelector('#custPl')?.checked !== false,
+              show_music_shelf: subBody.querySelector('#custMu')?.checked !== false,
+              show_posts_shelf: subBody.querySelector('#custPo')?.checked !== false
+            };
+          }
+          await API.put(`/api/channels/${encodeURIComponent(ch.id)}`, payload);
+          showToast('Channel customization published!', 'success');
+          await refreshAll();
+        } catch (err) { showToast(err.message, 'error'); }
       });
     } else if (state.activeTab === 'audio') {
       const musicTracks = allVideos.filter((v) => v.isMusic);
       main.innerHTML = `
-        <div class="dash-header"><h1>Audio library & LT Music tracks</h1><button type="button" class="pill-btn primary" id="audUpBtn">+ Upload Music Track</button></div>
+        <div class="dash-header"><h1>Audio library &amp; LT Music tracks</h1><button type="button" class="pill-btn primary" id="audUpBtn">+ Upload Music Track</button></div>
         <div class="card">
-          ${musicTracks.length ? musicTracks.map((t) => `<div style="padding:10px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;"><span>🎵 <strong>${esc(t.title)}</strong> · ${esc(t.musicArtist)}</span><span class="muted">${esc(t.duration)}</span></div>`).join('') : `<p class="muted">No music tracks uploaded yet.</p>`}
+          ${musicTracks.length ? musicTracks.map((t) => `
+            <div style="padding:12px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+              <div>
+                <strong>🎵 ${esc(t.title)}</strong> · <span class="muted">${esc(t.musicArtist || ch.name)} (${esc(t.duration)})</span>
+              </div>
+              <audio controls preload="none" src="/api/stream/${encodeURIComponent(t.videoId)}?kind=audio" style="height:34px;max-width:320px;"></audio>
+            </div>
+          `).join('') : `<p class="muted">No music tracks uploaded yet. Upload audio or music tracks in Studio and tag them as <b>LT Music</b>.</p>`}
         </div>
       `;
       main.querySelector('#audUpBtn').addEventListener('click', () => openUploadWizard(null, 'music'));
@@ -2300,25 +2666,70 @@
 
   function openQuickPostModal() {
     if (!state.activeChannel) return openCreateChannelModal(openQuickPostModal);
+    let qpImages = [];
     const body = openModal('Create Community Post', `
-      <div class="field-group"><label>Post Type</label><select id="qpType" class="select-dark"><option value="text">Text</option><option value="poll">Poll</option><option value="quiz">Quiz</option></select></div>
-      <div class="field-group"><label>Message</label><textarea id="qpText" class="textarea-dark" rows="3"></textarea></div>
-      <div class="field-group hidden" id="qpOptsWrap"><label>Options (one per line)</label><textarea id="qpOpts" class="textarea-dark" rows="3"></textarea></div>
+      <div class="field-group"><label>Post Type</label><select id="qpType" class="select-dark"><option value="text">Text / Image</option><option value="poll">Poll</option><option value="quiz">Quiz</option></select></div>
+      <div class="field-group"><label>Message</label><textarea id="qpText" class="textarea-dark" rows="3" placeholder="Share an update with your subscribers..."></textarea></div>
+      <div class="field-group"><label>Attach Image / GIF (optional)</label><input type="file" id="qpImgFile" accept="image/*" multiple class="input-dark" /><div id="qpImgStatus" class="muted" style="font-size:12px;margin-top:4px;"></div></div>
+      <div class="field-group hidden" id="qpOptsWrap"><label>Options (one per line, min 2)</label><textarea id="qpOpts" class="textarea-dark" rows="3" placeholder="Option A&#10;Option B"></textarea></div>
+      <div class="field-group hidden" id="qpQuizWrap">
+        <label>Correct Option Index (0 = first line)</label>
+        <input type="number" id="qpCorrectIdx" class="input-dark" value="0" min="0" />
+        <label style="margin-top:8px;">Quiz Explanation (optional)</label>
+        <input type="text" id="qpExpl" class="input-dark" placeholder="Explain the correct answer" />
+      </div>
       <button type="button" class="pill-btn primary" id="qpSaveBtn">Post</button>
     `);
     body.querySelector('#qpType').addEventListener('change', (e) => {
-      body.querySelector('#qpOptsWrap').classList.toggle('hidden', e.target.value === 'text');
+      const t = e.target.value;
+      body.querySelector('#qpOptsWrap').classList.toggle('hidden', t === 'text');
+      body.querySelector('#qpQuizWrap').classList.toggle('hidden', t !== 'quiz');
     });
-    body.querySelector('#qpSaveBtn').addEventListener('click', async () => {
-      await API.post('/api/posts', {
-        channelId: state.activeChannel.id,
-        postType: body.querySelector('#qpType').value,
-        content: body.querySelector('#qpText').value,
-        pollOptions: body.querySelector('#qpOpts').value.split('\n').map((s) => s.trim()).filter(Boolean)
-      });
-      closeModal();
-      showToast('Post published!', 'success');
-      await refreshAll();
+    body.querySelector('#qpImgFile').addEventListener('change', async (e) => {
+      const files = [...(e.target.files || [])];
+      if (!files.length) return;
+      for (const f of files) {
+        if (/svg/i.test(f.type) || /\.svgz?$/i.test(f.name)) {
+          showToast('SVG uploads are blocked for security', 'error');
+          continue;
+        }
+        const fd = new FormData();
+        fd.append('file', f);
+        try {
+          const res = await API.post('/api/posts/upload-image', fd);
+          qpImages.push(res.url);
+        } catch (err) { showToast(err.message, 'error'); }
+      }
+      body.querySelector('#qpImgStatus').textContent = qpImages.length ? `${qpImages.length} image(s) attached` : '';
+    });
+    const saveBtn = body.querySelector('#qpSaveBtn');
+    saveBtn.addEventListener('click', async () => {
+      const postType = body.querySelector('#qpType').value;
+      const content = body.querySelector('#qpText').value.trim();
+      const pollOptions = body.querySelector('#qpOpts').value.split('\n').map((s) => s.trim()).filter(Boolean);
+      if (postType === 'text' && !content && !qpImages.length) return showToast('Enter text or upload an image', 'error');
+      if ((postType === 'poll' || postType === 'quiz') && pollOptions.length < 2) {
+        return showToast('Enter at least 2 options for Poll/Quiz', 'error');
+      }
+      saveBtn.disabled = true;
+      try {
+        await API.post('/api/posts', {
+          channelId: state.activeChannel.id,
+          postType: (postType === 'text' && qpImages.length) ? 'image' : postType,
+          content,
+          images: qpImages,
+          pollOptions,
+          quizCorrectIndex: Math.min(Math.max(0, Number(body.querySelector('#qpCorrectIdx').value || 0)), Math.max(0, pollOptions.length - 1)),
+          quizExplanation: body.querySelector('#qpExpl').value.trim()
+        });
+        closeModal();
+        showToast('Post published!', 'success');
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        saveBtn.disabled = false;
+      }
     });
   }
 
@@ -2336,9 +2747,11 @@
     `);
     body.querySelectorAll('[data-pick-ch]').forEach((b) => {
       b.addEventListener('click', async () => {
-        await API.patch('/api/settings', { active_channel_id: b.dataset.pickCh });
-        closeModal();
-        await refreshAll();
+        try {
+          await API.post(`/api/channels/${encodeURIComponent(b.dataset.pickCh)}/select`, {});
+          closeModal();
+          await refreshAll();
+        } catch (err) { showToast(err.message, 'error'); }
       });
     });
     body.querySelector('#swNewBtn').addEventListener('click', () => {
@@ -2348,6 +2761,11 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
+    applyTheme(state.theme);
+    document.getElementById('studioThemeBtn')?.addEventListener('click', () => {
+      const next = state.theme === 'light' ? 'dark' : 'light';
+      applyTheme(next);
+    });
     document.getElementById('modalCloseBtn').addEventListener('click', closeModal);
     document.getElementById('collapseMenuBtn').addEventListener('click', () => {
       document.getElementById('studioShell').classList.toggle('collapsed');
@@ -2407,7 +2825,10 @@
     const params = new URLSearchParams(window.location.search);
     const urlTab = params.get('tab');
     if (urlTab) {
-      const targetBtn = document.querySelector(`.s-nav-item[data-tab="${urlTab}"]`);
+      const safeTab = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(urlTab)
+        : urlTab.replace(/[^a-zA-Z0-9_-]/g, '');
+      const targetBtn = safeTab ? document.querySelector(`.s-nav-item[data-tab="${safeTab}"]`) : null;
       if (targetBtn) {
         document.querySelectorAll('.s-nav-item[data-tab]').forEach((b) => b.classList.remove('active'));
         targetBtn.classList.add('active');

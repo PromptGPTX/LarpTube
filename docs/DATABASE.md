@@ -36,7 +36,9 @@ On startup, `src/db.js` automatically creates tables and runs non-destructive co
 | `channels` | Creator channels, handles, avatar/banner/watermark paths, watermark timing, layout shelves, Studio settings, subscriber counts |
 | `videos` | Videos, Shorts, Live streams, Music tracks & Kids content, chapters/SEO metadata, visibility, copyright SHA-256 fingerprint & strike status |
 | `view_ledger` | Per-viewer watch seconds & deduplicated 3%-threshold view credit ledger |
-| `watch_history`, `watch_later`, `video_reactions` | Playback resume timestamps, Watch Later queue, likes/dislikes |
+| `watch_history`, `watch_later`, `video_reactions` | Per-viewer playback resume timestamps, Watch Later queue, likes/dislikes |
+| `post_reactions`, `comment_reactions`, `viewer_settings` | Per-viewer post/comment reactions and session/visitor active channel preferences |
+| `notifications`, `super_chats` | Upload/comment/Super Thanks notifications & highlighted viewer supporter tips |
 | `playlists`, `playlist_items` | Ordered video and Music playlists |
 | `subscriptions`, `memberships` | Channel subscriptions and VIP/Member perk badges |
 | `community_posts` | Community posts, image/GIF attachments, polls (including poll images), quizzes, and scheduled publish timestamps |

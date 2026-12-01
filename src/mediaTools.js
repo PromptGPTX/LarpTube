@@ -157,14 +157,86 @@ function srtToVtt(srtText = '') {
   return clean.trimStart().startsWith('WEBVTT') ? clean : `WEBVTT\n\n${clean}`;
 }
 
+function computeFileSha256Async(filePath) {
+  return new Promise((resolve) => {
+    if (!filePath || !fs.existsSync(filePath)) return resolve('');
+    try {
+      const hash = crypto.createHash('sha256');
+      const stream = fs.createReadStream(filePath);
+      stream.on('data', (chunk) => hash.update(chunk));
+      stream.on('end', () => resolve(hash.digest('hex')));
+      stream.on('error', () => resolve(''));
+    } catch {
+      resolve('');
+    }
+  });
+}
+
 function computeFileSha256(filePath) {
   if (!filePath || !fs.existsSync(filePath)) return '';
+  const fd = fs.openSync(filePath, 'r');
   try {
-    const buf = fs.readFileSync(filePath);
-    return crypto.createHash('sha256').update(buf).digest('hex');
+    const hash = crypto.createHash('sha256');
+    const buf = Buffer.alloc(65536);
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+      hash.update(bytesRead === buf.length ? buf : buf.subarray(0, bytesRead));
+    }
+    return hash.digest('hex');
   } catch {
     return '';
+  } finally {
+    fs.closeSync(fd);
   }
+}
+
+async function transcodeAdaptiveVariants(inputPath, outDir, baseId, sourceResolution = '') {
+  if (!HAS_FFMPEG || !fs.existsSync(inputPath)) return {};
+  const m = String(sourceResolution || '').match(/(\d+)x(\d+)/);
+  const srcH = m ? Number(m[2]) : 1080;
+  const variants = { Original: `/uploads/videos/${path.basename(inputPath)}` };
+  const targets = [];
+  if (srcH >= 700) targets.push({ label: '720p', height: 720, crf: '24' });
+  if (srcH >= 360) targets.push({ label: '360p', height: 360, crf: '27' });
+
+  for (const t of targets) {
+    const outName = `v_${baseId}_${t.label}.mp4`;
+    const outFull = path.join(outDir, outName);
+    try {
+      await execFileAsync(FFMPEG_PATH, [
+        '-y', '-i', inputPath,
+        '-vf', `scale=-2:${t.height}`,
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', t.crf,
+        '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart',
+        outFull
+      ]);
+      if (fs.existsSync(outFull) && fs.statSync(outFull).size > 1000) {
+        variants[t.label] = `/uploads/videos/${outName}`;
+      }
+    } catch { /* ignore non-critical variant failure */ }
+  }
+  return variants;
+}
+
+async function importVideoViaYtdlp(sourceUrl, outDir, baseId) {
+  if (!HAS_YTDLP) {
+    throw new Error('yt-dlp binary is not available on this server. Set YTDLP_PATH in .env or upload an MP4/WebM file.');
+  }
+  const u = new URL(String(sourceUrl || '').trim());
+  if (!['http:', 'https:'].includes(u.protocol)) {
+    throw new Error('Only http/https URLs are supported.');
+  }
+  const outTmpl = path.join(outDir, `v_${baseId}_import.%(ext)s`);
+  await execFileAsync(YTDLP_PATH, [
+    '--no-playlist',
+    '-f', 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b',
+    '--merge-output-format', 'mp4',
+    '-o', outTmpl,
+    u.toString()
+  ], { timeout: 120000 });
+  const files = fs.readdirSync(outDir).filter((f) => f.startsWith(`v_${baseId}_import.`));
+  if (!files.length) throw new Error('yt-dlp did not produce an output file');
+  return path.join(outDir, files[0]);
 }
 
 module.exports = {
@@ -179,5 +251,8 @@ module.exports = {
   extractMultipleThumbnails,
   convertToMp3,
   srtToVtt,
-  computeFileSha256
+  computeFileSha256,
+  computeFileSha256Async,
+  transcodeAdaptiveVariants,
+  importVideoViaYtdlp
 };

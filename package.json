@@ -1,6 +1,6 @@
 {
   "name": "larptube",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Self-hosted, ad-free 4-app video platform (LarpTube, LarpTube Studio, LarpTube Kids, LarpTube Music) with Developer API and Google OAuth support.",
   "main": "server.js",
   "engines": {

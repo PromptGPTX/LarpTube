@@ -69,7 +69,7 @@ window.YTApp = window.YTApp || {};
                   <strong>${esc(details.channel?.handle || channelName)}</strong>
                 </span>
                 ${details.isOwner
-                  ? `<a href="http://localhost:3003" target="_blank" class="pill-btn" style="height:30px;font-size:12px;">Your Short</a>
+                  ? `<a href="${esc(window.YTApp.state?.ports?.studioUrl || 'http://localhost:3003')}/?tab=content" target="_blank" class="pill-btn" style="height:30px;font-size:12px;">Your Short</a>
                      <button type="button" class="pill-btn" id="shDelBtn" style="height:30px;font-size:12px;background:rgba(217,48,37,0.25);color:#ff8080;">🗑 Delete</button>`
                   : `<button type="button" class="pill-btn ${details.isSubscribed ? '' : 'primary'}" id="shSubBtn" style="height:30px;font-size:12px;">${details.isSubscribed ? 'Subscribed' : 'Subscribe'}</button>`}
               </div>
@@ -171,34 +171,60 @@ window.YTApp = window.YTApp || {};
         window.YTApp.confirmDeleteVideoModal?.(details, () => renderShortsPlayerPage(mainEl));
       });
 
-      mainEl.querySelector('#shSubBtn')?.addEventListener('click', async () => {
+      const subBtnEl = mainEl.querySelector('#shSubBtn');
+      const likeBtnEl = mainEl.querySelector('#shLikeBtn');
+      const dislikeBtnEl = mainEl.querySelector('#shDislikeBtn');
+      const wlBtnEl = mainEl.querySelector('#shWatchLaterBtn');
+
+      subBtnEl?.addEventListener('click', async () => {
         if (!channelId) return;
-        if (details.isSubscribed) {
-          await API.del(`/api/subscriptions/${encodeURIComponent(channelId)}`);
-          details.isSubscribed = false;
-        } else {
-          await API.post('/api/subscriptions', { channelId });
-          details.isSubscribed = true;
+        try {
+          if (details.isSubscribed) {
+            await API.del(`/api/subscriptions/${encodeURIComponent(channelId)}`);
+            details.isSubscribed = false;
+          } else {
+            await API.post('/api/subscriptions', { channelId });
+            details.isSubscribed = true;
+          }
+          subBtnEl.textContent = details.isSubscribed ? 'Subscribed' : 'Subscribe';
+          subBtnEl.classList.toggle('primary', !details.isSubscribed);
+          window.YTApp.refreshSidebarSubs?.();
+        } catch (err) {
+          showToast(err.message, 'error');
         }
-        window.YTApp.refreshSidebarSubs?.();
-        renderCurrentShort();
       });
 
-      mainEl.querySelector('#shLikeBtn')?.addEventListener('click', async () => {
-        const res = await API.post('/api/reactions', { videoId: s.videoId, reaction: 'like' });
-        details.userReaction = res.reaction;
-        renderCurrentShort();
+      likeBtnEl?.addEventListener('click', async () => {
+        try {
+          const res = await API.post('/api/reactions', { videoId: s.videoId, reaction: 'like' });
+          details.userReaction = res.reaction;
+          likeBtnEl.classList.toggle('active', res.reaction === 'like');
+          dislikeBtnEl?.classList.toggle('active', res.reaction === 'dislike');
+          const lbl = likeBtnEl.nextElementSibling;
+          if (lbl && res.reaction === 'like') {
+            details.likeCount = Number(details.likeCount || 0) + 1;
+            lbl.textContent = String(details.likeCount);
+          } else if (lbl && res.reaction === null && Number(details.likeCount || 0) > 0) {
+            details.likeCount = Math.max(0, Number(details.likeCount) - 1);
+            lbl.textContent = details.likeCount ? String(details.likeCount) : 'Like';
+          }
+        } catch (err) { showToast(err.message, 'error'); }
       });
-      mainEl.querySelector('#shDislikeBtn')?.addEventListener('click', async () => {
-        const res = await API.post('/api/reactions', { videoId: s.videoId, reaction: 'dislike' });
-        details.userReaction = res.reaction;
-        renderCurrentShort();
+      dislikeBtnEl?.addEventListener('click', async () => {
+        try {
+          const res = await API.post('/api/reactions', { videoId: s.videoId, reaction: 'dislike' });
+          details.userReaction = res.reaction;
+          likeBtnEl?.classList.toggle('active', res.reaction === 'like');
+          dislikeBtnEl.classList.toggle('active', res.reaction === 'dislike');
+        } catch (err) { showToast(err.message, 'error'); }
       });
-      mainEl.querySelector('#shWatchLaterBtn')?.addEventListener('click', async () => {
-        const res = await API.post('/api/watch-later', { videoId: details.videoId });
-        showToast(res.saved ? 'Saved to Watch Later' : 'Removed from Watch Later', 'success');
-        details.inWatchLater = res.saved;
-        renderCurrentShort();
+      wlBtnEl?.addEventListener('click', async () => {
+        try {
+          const res = await API.post('/api/watch-later', { videoId: details.videoId });
+          showToast(res.saved ? 'Saved to Watch Later' : 'Removed from Watch Later', 'success');
+          details.inWatchLater = res.saved;
+          wlBtnEl.textContent = res.saved ? '✓' : '🕒';
+        } catch (err) { showToast(err.message, 'error'); }
       });
 
       mainEl.querySelector('#shPrevBtn')?.addEventListener('click', () => {

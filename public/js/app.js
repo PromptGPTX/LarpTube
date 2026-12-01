@@ -151,6 +151,119 @@ window.YTApp = window.YTApp || {};
   }
   window.YTApp.openCreateChannelModal = openCreateChannelModal;
 
+  async function openSwitchOrCreateChannelModal(onSwitched) {
+    let channels = [];
+    let activeId = state.activeChannel?.id || '';
+    try {
+      const res = await API.get('/api/channels');
+      channels = res.channels || [];
+      activeId = res.activeChannelId || activeId;
+    } catch { /* ignore */ }
+
+    if (!channels.length) {
+      return openCreateChannelModal(onSwitched);
+    }
+
+    const body = openModal('Switch or Create Channel', `
+      <p class="muted" style="margin-top:0;font-size:13px;">Choose which channel identity you use for commenting, subscribing, and Studio uploads.</p>
+      <div style="display:grid;gap:8px;max-height:300px;overflow-y:auto;margin-bottom:14px;">
+        ${channels.map((c) => {
+          const active = c.id === activeId;
+          return `
+            <button type="button" class="pill-btn ${active ? 'primary' : ''}" data-pick-ch="${esc(c.id)}" style="height:auto;padding:10px 12px;justify-content:space-between;width:100%;">
+              <span style="display:flex;align-items:center;gap:10px;text-align:left;">
+                ${avatarHtml(c.avatar, c.name, 'sub-avatar-xs')}
+                <span>
+                  <strong style="display:block;">${esc(c.name)} ${c.isOfficial ? '✔' : ''}</strong>
+                  <span style="font-size:12px;opacity:0.75;">${esc(c.handle || '')} · ${esc(c.subscribersText || '0 subscribers')}</span>
+                </span>
+              </span>
+              <span>${active ? '✓ Active' : 'Switch'}</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="pill-btn" id="swCloseBtn">Close</button>
+        <button type="button" class="pill-btn primary" id="swNewChBtn">+ Create New Channel</button>
+      </div>
+    `);
+
+    body.querySelector('#swCloseBtn')?.addEventListener('click', closeModal);
+    body.querySelector('#swNewChBtn')?.addEventListener('click', () => {
+      closeModal();
+      openCreateChannelModal(onSwitched);
+    });
+    body.querySelectorAll('[data-pick-ch]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await API.post(`/api/channels/${encodeURIComponent(btn.dataset.pickCh)}/select`, {});
+          closeModal();
+          await Promise.all([refreshActiveChannelUI(), refreshSidebarSubs(), refreshNotifications()]);
+          showToast('Switched active channel!', 'success');
+          if (typeof onSwitched === 'function') {
+            const nextCh = channels.find((c) => c.id === btn.dataset.pickCh);
+            onSwitched(nextCh);
+          } else {
+            await routeCurrentPath();
+          }
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    });
+  }
+  window.YTApp.openSwitchOrCreateChannelModal = openSwitchOrCreateChannelModal;
+
+  async function refreshNotifications() {
+    const badge = document.getElementById('notifBadgeCount');
+    const pop = document.getElementById('notifPopover');
+    try {
+      const data = await API.get('/api/notifications');
+      const items = data.notifications || [];
+      const unread = Number(data.unreadCount || 0);
+      state.notifications = items;
+      if (badge) {
+        badge.textContent = unread > 99 ? '99+' : String(unread);
+        badge.classList.toggle('hidden', unread <= 0);
+      }
+      if (pop) {
+        pop.innerHTML = `
+          <div class="notif-header">
+            <span>Notifications</span>
+            ${unread > 0 ? `<button type="button" class="pill-btn" id="markAllNotifsReadBtn" style="height:26px;font-size:11px;">Mark all read</button>` : ''}
+          </div>
+          ${items.length ? items.map((n) => `
+            <div class="notif-item ${n.isRead ? '' : 'unread'}" data-notif-id="${esc(n.id)}" data-notif-link="${esc(n.link || '/')}">
+              <div style="flex:1;min-width:0;">
+                <div style="font-size:13px;font-weight:${n.isRead ? '400' : '600'};">${esc(n.title || 'Update')}</div>
+                ${n.body ? `<div class="muted" style="font-size:12px;margin-top:2px;">${esc(n.body)}</div>` : ''}
+                <div class="muted" style="font-size:11px;margin-top:4px;">${esc(n.publishedText || '')}</div>
+              </div>
+              ${!n.isRead ? '<span class="sub-blue-dot" style="margin-top:4px;"></span>' : ''}
+            </div>
+          `).join('') : `<div class="muted" style="padding:20px;text-align:center;font-size:13px;">No notifications yet. Subscribe to creators or receive Super Thanks!</div>`}
+        `;
+        pop.querySelector('#markAllNotifsReadBtn')?.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          await API.post('/api/notifications/mark-read', {}).catch(() => {});
+          await refreshNotifications();
+        });
+        pop.querySelectorAll('[data-notif-id]').forEach((row) => {
+          row.addEventListener('click', async () => {
+            const nid = String(row.dataset.notifId || '');
+            const link = row.dataset.notifLink || '/';
+            pop.classList.add('hidden');
+            if (nid) await API.post('/api/notifications/mark-read', { id: nid }).catch(() => {});
+            refreshNotifications();
+            if (link.startsWith('/')) navigate(link);
+          });
+        });
+      }
+    } catch { /* ignore */ }
+  }
+  window.YTApp.refreshNotifications = refreshNotifications;
+
   function openPublishVideoModal() {
     window.open(state.ports.studioUrl, '_blank');
   }
@@ -181,6 +294,10 @@ window.YTApp = window.YTApp || {};
       setHref('sideStudioLink', state.ports.studioUrl);
       setHref('sideMusicLink', state.ports.musicUrl);
       setHref('sideKidsLink', state.ports.kidsUrl);
+      if (state.ports.siteName && state.ports.siteName !== 'LarpTube') {
+        const bw = document.getElementById('brandWordmark');
+        if (bw) bw.textContent = state.ports.siteName;
+      }
     } catch { /* ignore */ }
   }
 
@@ -188,10 +305,13 @@ window.YTApp = window.YTApp || {};
     try {
       const mine = await API.get('/api/channels');
       const channels = mine.channels || [];
+      state.ownedChannelIds = new Set(channels.map((c) => c.id));
       const ch = channels.find((c) => c.id === mine.activeChannelId) || channels[0] || null;
       state.activeChannel = ch;
-      if (ch && ch.id !== state.settings.active_channel_id) {
+      if (ch) {
         state.settings.active_channel_id = ch.id;
+      } else {
+        state.settings.active_channel_id = '';
       }
 
       const profBtn = document.getElementById('profileMenuBtn');
@@ -805,8 +925,13 @@ window.YTApp = window.YTApp || {};
         const vid = btn.dataset.cardMenu;
         const v = mapById.get(vid) || { videoId: vid };
         const isOwner = Boolean(
-          v.channelId && (v.channelId === state.activeChannel?.id || v.channelId === state.settings?.active_channel_id)
+          v.isOwner ||
+          (v.channelId && (v.channelId === state.activeChannel?.id || v.channelId === state.settings?.active_channel_id || state.ownedChannelIds?.has(v.channelId)))
         );
+        const prefDl = state.settings?.download_quality || '1080p';
+        const dlHref = prefDl === 'mp3'
+          ? `/api/download/${encodeURIComponent(vid)}?format=mp3`
+          : `/api/download/${encodeURIComponent(vid)}?format=mp4${prefDl === '720p' ? '&quality=720p' : ''}`;
         const pop = document.createElement('div');
         pop.id = 'cardActionPopover';
         pop.className = 'card-menu-popover';
@@ -820,7 +945,7 @@ window.YTApp = window.YTApp || {};
           <button type="button" class="menu-item" id="popQueueBtn">≣ <span>Add to queue</span></button>
           <button type="button" class="menu-item" id="popWatchLaterBtn">🕒 <span>Save to Watch later</span></button>
           <button type="button" class="menu-item" id="popPlaylistBtn">📚 <span>Save to playlist</span></button>
-          <a class="menu-item" href="/api/download/${encodeURIComponent(vid)}?format=mp4" id="popDownloadBtn">⬇ <span>Download</span></a>
+          <a class="menu-item" href="${esc(dlHref)}" id="popDownloadBtn">⬇ <span>Download (${esc(prefDl.toUpperCase())})</span></a>
           <button type="button" class="menu-item" id="popShareBtn">↗ <span>Share</span></button>
           ${v.channelId ? `<button type="button" class="menu-item" id="popGoChannelBtn">📺 <span>Go to channel</span></button>` : ''}
           ${!isOwner ? `<button type="button" class="menu-item" id="popReportBtn">🏳 <span>Report</span></button>` : ''}
@@ -965,39 +1090,101 @@ window.YTApp = window.YTApp || {};
 
   async function renderSearchPage(mainEl, q, filter = 'all') {
     document.getElementById('searchInput').value = q;
+    const urlParams = new URL(window.location.href).searchParams;
+    const sortVal = urlParams.get('sort') || 'relevance';
+    const durVal = urlParams.get('duration') || 'any';
+    const dateVal = urlParams.get('date') || 'any';
+    const subVal = urlParams.get('subtitles') === '1';
+
     mainEl.innerHTML = `
       <div class="chips-bar-wrap">
-        <div class="chips-scroll">
+        <div class="chips-scroll" style="align-items:center;">
           ${[
             { id: 'all', label: 'All' },
             { id: 'video', label: 'Videos' },
+            { id: 'short', label: 'Shorts' },
             { id: 'music', label: 'Music' },
             { id: 'live', label: 'Live' }
           ].map((f) => `<button type="button" class="chip ${filter === f.id ? 'active' : ''}" data-filter="${f.id}">${f.label}</button>`).join('')}
+          <select id="srchSortSel" class="select-dark" style="width:auto;height:32px;font-size:12px;">
+            <option value="relevance" ${sortVal === 'relevance' ? 'selected' : ''}>Relevance</option>
+            <option value="latest" ${sortVal === 'latest' ? 'selected' : ''}>Upload date</option>
+            <option value="views" ${sortVal === 'views' ? 'selected' : ''}>View count</option>
+          </select>
+          <select id="srchDurSel" class="select-dark" style="width:auto;height:32px;font-size:12px;">
+            <option value="any" ${durVal === 'any' ? 'selected' : ''}>Any duration</option>
+            <option value="short" ${durVal === 'short' ? 'selected' : ''}>Under 4 min</option>
+            <option value="medium" ${durVal === 'medium' ? 'selected' : ''}>4–20 min</option>
+            <option value="long" ${durVal === 'long' ? 'selected' : ''}>Over 20 min</option>
+          </select>
+          <select id="srchDateSel" class="select-dark" style="width:auto;height:32px;font-size:12px;">
+            <option value="any" ${dateVal === 'any' ? 'selected' : ''}>Any time</option>
+            <option value="today" ${dateVal === 'today' ? 'selected' : ''}>Today</option>
+            <option value="week" ${dateVal === 'week' ? 'selected' : ''}>This week</option>
+            <option value="month" ${dateVal === 'month' ? 'selected' : ''}>This month</option>
+          </select>
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;white-space:nowrap;">
+            <input type="checkbox" id="srchSubCheck" ${subVal ? 'checked' : ''} /> Subtitles
+          </label>
         </div>
       </div>
       <div class="page-container" id="searchResultsContainer"><div class="muted">Searching LarpTube...</div></div>
     `;
 
+    const applySearchFilters = (nextFilter = filter) => {
+      const p = new URLSearchParams();
+      p.set('search_query', q);
+      p.set('filter', nextFilter);
+      const sv = mainEl.querySelector('#srchSortSel').value;
+      const dv = mainEl.querySelector('#srchDurSel').value;
+      const dt = mainEl.querySelector('#srchDateSel').value;
+      const sb = mainEl.querySelector('#srchSubCheck').checked;
+      if (sv !== 'relevance') p.set('sort', sv);
+      if (dv !== 'any') p.set('duration', dv);
+      if (dt !== 'any') p.set('date', dt);
+      if (sb) p.set('subtitles', '1');
+      navigate(`/results?${p.toString()}`);
+    };
+
     mainEl.querySelectorAll('[data-filter]').forEach((btn) => {
-      btn.addEventListener('click', () => navigate(`/results?search_query=${encodeURIComponent(q)}&filter=${btn.dataset.filter}`));
+      btn.addEventListener('click', () => applySearchFilters(btn.dataset.filter));
+    });
+    ['#srchSortSel', '#srchDurSel', '#srchDateSel', '#srchSubCheck'].forEach((sel) => {
+      mainEl.querySelector(sel)?.addEventListener('change', () => applySearchFilters(filter));
     });
 
     const container = mainEl.querySelector('#searchResultsContainer');
-    const data = await API.get(`/api/search?q=${encodeURIComponent(q)}&filter=${encodeURIComponent(filter)}`);
+    const apiQs = new URLSearchParams({ q, filter, sort: sortVal, duration: durVal, date: dateVal });
+    if (subVal) apiQs.set('subtitles', '1');
+    const data = await API.get(`/api/search?${apiQs.toString()}`);
 
     let html = `<div class="search-results-list">`;
     if (data.channels?.length) {
       html += data.channels.map((c) => `
-        <div class="channel-search-card" data-channel-id="${esc(c.channelId)}">
+        <div class="channel-search-card" data-channel-id="${esc(c.channelId || c.id)}">
           ${avatarHtml(c.avatar, c.name, 'channel-avatar-lg')}
           <div>
             <h3 style="margin:0 0 4px;">${esc(c.name)}</h3>
             <div class="muted" style="font-size:13px;margin-bottom:4px;">${esc([c.handle, c.subscribersText].filter(Boolean).join(' · '))}</div>
-            <div class="muted" style="font-size:13px;">${esc(c.description || '')}</div>
+            <div class="muted" style="font-size:13px;">${esc(c.bio || c.description || '')}</div>
           </div>
         </div>
       `).join('');
+    }
+    if (data.playlists?.length) {
+      html += `
+        <section style="margin:12px 0;">
+          <h3 style="margin:0 0 10px;">Playlists matching "${esc(q)}"</h3>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;">
+            ${data.playlists.map((pl) => `
+              <div class="studio-card" style="cursor:pointer;" data-channel-id="${esc(pl.channelId || '')}">
+                <div style="font-weight:700;margin-bottom:4px;">📚 ${esc(pl.name)}</div>
+                <div class="muted" style="font-size:12px;">${esc([pl.channelName, `${pl.itemCount || 0} videos`].filter(Boolean).join(' · '))}</div>
+              </div>
+            `).join('')}
+          </div>
+        </section>
+      `;
     }
     if (data.shorts?.length) {
       html += `
@@ -1025,7 +1212,7 @@ window.YTApp = window.YTApp || {};
     `).join('');
     html += `</div>`;
 
-    if (!data.videos?.length && !data.channels?.length && !data.shorts?.length) {
+    if (!data.videos?.length && !data.channels?.length && !data.shorts?.length && !data.playlists?.length) {
       html = `<div class="empty-hero"><h2>No results for "${esc(q)}"</h2><p>Upload videos in LarpTube Studio so they appear in search.</p></div>`;
     }
     container.innerHTML = html;
@@ -1075,7 +1262,7 @@ window.YTApp = window.YTApp || {};
     if (video.strikeBlocked) {
       state.player.park();
       mainEl.querySelector('#watchPlayerSlot').innerHTML = `
-        <div class="empty-hero" style="background:#181818;border:1px solid #303030;border-radius:12px;">
+        <div class="empty-hero" style="background:var(--bg-secondary);border:1px solid var(--border-subtle);border-radius:12px;">
           <h2>Video unavailable</h2>
           <p class="muted">This video is no longer available due to a copyright claim/strike (${esc(video.activeStrike?.claimant_name || 'Copyright holder')}).</p>
         </div>
@@ -1084,25 +1271,50 @@ window.YTApp = window.YTApp || {};
       return;
     }
 
-    if (state.player.currentVideo?.videoId !== video.videoId) {
-      await state.player.loadVideo(video);
-      if (state.settings.default_speed) state.player.setSpeed(state.settings.default_speed);
+    const ch = video.channel || {};
+    const membersLocked = Boolean(video.membersOnly && !video.isOwner && !video.membership && !video.mediaUrl);
+    if (membersLocked) {
+      state.player.park();
+      targetSlot.innerHTML = `
+        <div class="members-lock-box">
+          <div style="font-size:40px;margin-bottom:8px;">🔒</div>
+          <h2 style="margin:0 0 8px;">Members-Only Content</h2>
+          <p class="muted" style="max-width:460px;margin:0 auto 16px;">Join <strong>${esc(ch.name || 'this channel')}</strong> to unlock exclusive VIP videos, loyalty badges, and custom emojis.</p>
+          <button type="button" class="pill-btn gold" id="lockJoinNowBtn">★ Join ${esc(ch.name || 'Channel')}</button>
+        </div>
+      `;
+      targetSlot.querySelector('#lockJoinNowBtn')?.addEventListener('click', () => {
+        openMembershipModal(ch, ch.membershipTiers || [], video.membership, async () => {
+          await renderWatchPage(mainEl, video.videoId);
+        });
+      });
+    } else {
+      const tParam = Number(new URL(window.location.href).searchParams.get('t') || 0);
+      if (state.player.currentVideo?.videoId !== video.videoId || tParam > 0) {
+        await state.player.loadVideo(video, { startTime: tParam > 0 ? tParam : 0 });
+        if (state.settings.default_speed) state.player.setSpeed(state.settings.default_speed);
+      }
+
+      // Attach WebVTT subtitles if uploaded in Studio
+      const vidEl = document.getElementById('mainVideo');
+      vidEl.querySelectorAll('track').forEach((t) => t.remove());
+      (video.subtitles || []).forEach((s, idx) => {
+        const tr = document.createElement('track');
+        tr.kind = 'subtitles';
+        tr.label = s.label || `Subtitles ${idx + 1}`;
+        tr.srclang = s.lang || 'en';
+        tr.src = s.url;
+        if (idx === 0 && state.settings.always_show_captions) tr.default = true;
+        vidEl.appendChild(tr);
+      });
+      setTimeout(() => {
+        if (vidEl.textTracks?.length && state.settings.always_show_captions) {
+          vidEl.textTracks[0].mode = 'showing';
+        }
+      }, 150);
+
+      API.post('/api/history', { videoId: video.videoId }).catch(() => {});
     }
-
-    // Attach WebVTT subtitles if uploaded in Studio
-    const vidEl = document.getElementById('mainVideo');
-    vidEl.querySelectorAll('track').forEach((t) => t.remove());
-    (video.subtitles || []).forEach((s, idx) => {
-      const tr = document.createElement('track');
-      tr.kind = 'subtitles';
-      tr.label = s.label || `Subtitles ${idx + 1}`;
-      tr.srclang = s.lang || 'en';
-      tr.src = s.url;
-      if (idx === 0) tr.default = true;
-      vidEl.appendChild(tr);
-    });
-
-    API.post('/api/history', { videoId: video.videoId }).catch(() => {});
 
     const related = video.related || [];
     state.player.onEndedCallback = () => {
@@ -1120,8 +1332,104 @@ window.YTApp = window.YTApp || {};
       }
     };
 
-    const ch = video.channel || {};
     const metaSlot = mainEl.querySelector('#watchMetaSlot');
+    let superchats = [];
+    let transcriptOpen = false;
+    let transcriptCues = [];
+
+    function parseVttCues(vttText) {
+      const lines = String(vttText || '').replace(/\r/g, '').split('\n');
+      const cues = [];
+      let curTime = null;
+      let curText = [];
+      const toSec = (ts) => {
+        const p = ts.split(':').map(Number);
+        if (p.length === 3) return p[0] * 3600 + p[1] * 60 + p[2];
+        if (p.length === 2) return p[0] * 60 + p[1];
+        return 0;
+      };
+      for (const ln of lines) {
+        if (ln.includes('-->')) {
+          if (curTime !== null && curText.length) cues.push({ sec: curTime, label: curText.join(' ').trim() });
+          const startStr = ln.split('-->')[0].trim();
+          curTime = Math.floor(toSec(startStr));
+          curText = [];
+        } else if (!ln.trim()) {
+          if (curTime !== null && curText.length) cues.push({ sec: curTime, label: curText.join(' ').trim() });
+          curTime = null;
+          curText = [];
+        } else if (curTime !== null && !/^\d+$/.test(ln.trim())) {
+          curText.push(ln.trim());
+        }
+      }
+      if (curTime !== null && curText.length) cues.push({ sec: curTime, label: curText.join(' ').trim() });
+      return cues;
+    }
+
+    async function refreshSuperchats() {
+      try {
+        const scRes = await API.get(`/api/videos/${encodeURIComponent(video.videoId)}/superchats`);
+        superchats = scRes.superChats || [];
+        const strip = metaSlot.querySelector('#watchSuperchatsStrip');
+        if (strip) {
+          strip.classList.toggle('hidden', superchats.length === 0);
+          strip.innerHTML = superchats.map((sc) => `
+            <span class="superchat-pill" style="${sc.color ? `background:${esc(sc.color)};color:#fff;` : ''}" title="${esc(sc.message || '')}">
+              💸 ${esc(sc.amountLabel || '$5')} · ${esc(sc.senderName || 'Fan')}${sc.message ? `: ${esc(sc.message)}` : ''}
+            </span>
+          `).join('');
+        }
+      } catch { /* ignore */ }
+    }
+
+    function openShareAndClipModal() {
+      const curSec = Math.floor(state.player?.getActiveMedia?.()?.currentTime || 0);
+      const baseUrl = `${window.location.origin}/watch?v=${encodeURIComponent(video.videoId)}`;
+      const embedUrl = `${window.location.origin}/embed/${encodeURIComponent(video.videoId)}`;
+      const body = openModal('Share, Embed & Clip', `
+        <div class="field-group">
+          <label>Share URL</label>
+          <div style="display:flex;gap:8px;">
+            <input type="text" id="shUrlInput" class="input-dark" readonly value="${esc(baseUrl)}" style="flex:1;" />
+            <button type="button" class="pill-btn primary" id="shCopyUrlBtn">Copy</button>
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer;">
+            <input type="checkbox" id="shStartAtCheck" />
+            <span>Start at ${Math.floor(curSec / 60)}:${String(curSec % 60).padStart(2, '0')} (<code>?t=${curSec}</code>)</span>
+          </label>
+        </div>
+        <div class="field-group">
+          <label>✂️ Create Clip Start Time (seconds)</label>
+          <div style="display:flex;gap:8px;">
+            <input type="number" id="shClipSec" class="input-dark" min="0" value="${curSec}" style="width:110px;" />
+            <button type="button" class="pill-btn" id="shCopyClipBtn">Copy Clip URL</button>
+          </div>
+        </div>
+        <div class="field-group" style="margin-bottom:0;">
+          <label>&lt;/&gt; Embed Code</label>
+          <textarea id="shEmbedCode" class="textarea-dark" rows="2" readonly>&lt;iframe width="640" height="360" src="${esc(embedUrl)}" title="${esc(video.title)}" frameborder="0" allowfullscreen&gt;&lt;/iframe&gt;</textarea>
+          <button type="button" class="pill-btn" id="shCopyEmbedBtn" style="margin-top:6px;">Copy Embed Iframe</button>
+        </div>
+      `);
+      const urlInp = body.querySelector('#shUrlInput');
+      const chk = body.querySelector('#shStartAtCheck');
+      chk?.addEventListener('change', () => {
+        urlInp.value = chk.checked && curSec > 0 ? `${baseUrl}&t=${curSec}` : baseUrl;
+      });
+      body.querySelector('#shCopyUrlBtn')?.addEventListener('click', () => {
+        navigator.clipboard?.writeText(urlInp.value).catch(() => {});
+        showToast('Share URL copied!', 'success');
+      });
+      body.querySelector('#shCopyClipBtn')?.addEventListener('click', () => {
+        const s = Math.max(0, Math.floor(Number(body.querySelector('#shClipSec').value || 0)));
+        navigator.clipboard?.writeText(`${baseUrl}&t=${s}`).catch(() => {});
+        showToast(`Clip link copied (?t=${s})!`, 'success');
+      });
+      body.querySelector('#shCopyEmbedBtn')?.addEventListener('click', () => {
+        navigator.clipboard?.writeText(body.querySelector('#shEmbedCode').value).catch(() => {});
+        showToast('Embed HTML copied!', 'success');
+      });
+    }
 
     function renderWatchMeta() {
       const disclosures = [];
@@ -1130,8 +1438,8 @@ window.YTApp = window.YTApp || {};
       if (video.madeForKids) disclosures.push('<span class="gold-tag">Made for Kids</span>');
 
       const ownerControlsHtml = video.isOwner ? `
-        <a href="${esc(state.ports.studioUrl)}" target="_blank" class="pill-btn primary">🎬 Edit in Studio</a>
-        <a href="${esc(state.ports.studioUrl)}" target="_blank" class="pill-btn">📊 Analytics</a>
+        <a href="${esc(state.ports.studioUrl)}?tab=content" target="_blank" class="pill-btn primary">🎬 Edit in Studio</a>
+        <a href="${esc(state.ports.studioUrl)}?tab=analytics" target="_blank" class="pill-btn">📊 Analytics</a>
         <button type="button" class="pill-btn" id="watchOwnerDelBtn" style="background:rgba(217,48,37,0.16);color:#ff6b6b;border:1px solid rgba(217,48,37,0.4);">🗑 Delete</button>
       ` : `
         <button type="button" class="pill-btn ${video.membership ? 'gold' : ''}" id="watchJoinBtn">
@@ -1143,6 +1451,8 @@ window.YTApp = window.YTApp || {};
       `;
 
       const chapters = video.seo?.chapters || [];
+      const showCards = state.settings.show_info_cards !== false && (video.cards || []).length > 0;
+      const prefDl = state.settings.download_quality || '1080p';
 
       metaSlot.innerHTML = `
         <h1 class="watch-title">${esc(video.title)}</h1>
@@ -1168,15 +1478,32 @@ window.YTApp = window.YTApp || {};
 
             <button type="button" class="pill-btn" id="watchShareBtn">↗ Share</button>
             <button type="button" class="pill-btn" id="watchSaveBtn">➕ Save</button>
+            ${!video.isOwner ? `<button type="button" class="pill-btn" id="watchThanksBtn">💸 Thanks</button>` : ''}
+            ${(video.subtitles || []).length ? `<button type="button" class="pill-btn" id="watchTranscriptBtn">📄 Transcript</button>` : ''}
 
-            <div class="dropdown-anchor">
-              <button type="button" class="pill-btn" id="watchDownloadBtn">⬇ Download</button>
-              <div class="menu-popover hidden" id="watchDownloadMenu">
-                <a class="menu-item" href="/api/download/${encodeURIComponent(video.videoId)}?format=mp4" download>🎬 Download Video (MP4)</a>
-                <a class="menu-item" href="/api/download/${encodeURIComponent(video.videoId)}?format=mp3" download>🎵 Download Audio (MP3)</a>
+            ${!membersLocked ? `
+              <div class="dropdown-anchor">
+                <button type="button" class="pill-btn" id="watchDownloadBtn">⬇ Download</button>
+                <div class="menu-popover hidden" id="watchDownloadMenu">
+                  <a class="menu-item" href="/api/download/${encodeURIComponent(video.videoId)}?format=mp4" download>🎬 Video (Original MP4)${prefDl === '1080p' ? ' ✓' : ''}</a>
+                  <a class="menu-item" href="/api/download/${encodeURIComponent(video.videoId)}?format=mp4&quality=720p" download>🎬 Video (720p MP4)${prefDl === '720p' ? ' ✓' : ''}</a>
+                  <a class="menu-item" href="/api/download/${encodeURIComponent(video.videoId)}?format=mp3" download>🎵 Audio (MP3)${prefDl === 'mp3' ? ' ✓' : ''}</a>
+                </div>
               </div>
-            </div>
+            ` : ''}
           </div>
+        </div>
+
+        <div class="superchat-strip ${superchats.length ? '' : 'hidden'}" id="watchSuperchatsStrip">
+          ${superchats.map((sc) => `<span class="superchat-pill" style="${sc.color ? `background:${esc(sc.color)};color:#fff;` : ''}">💸 ${esc(sc.amountLabel || '$5')} · ${esc(sc.senderName || 'Fan')}${sc.message ? `: ${esc(sc.message)}` : ''}</span>`).join('')}
+        </div>
+
+        <div class="transcript-drawer ${transcriptOpen ? '' : 'hidden'}" id="watchTranscriptDrawer">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong>Transcript</strong>
+            <button type="button" class="icon-btn-sm" id="closeTranscriptBtn">&times;</button>
+          </div>
+          <div id="transcriptLinesBox"></div>
         </div>
 
         ${chapters.length ? `
@@ -1195,7 +1522,7 @@ window.YTApp = window.YTApp || {};
           <button type="button" class="desc-toggle-btn" id="watchDescToggleBtn">...more</button>
         </div>
 
-        ${(video.cards || []).length ? `
+        ${showCards ? `
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
             ${video.cards.map((c) => `<button type="button" class="pill-btn" data-card-seek="${Number(c.timeSeconds || 0)}" style="height:30px;font-size:12px;">ⓘ ${Number(c.timeSeconds || 0)}s · ${esc(c.title)}</button>`).join('')}
           </div>
@@ -1233,9 +1560,10 @@ window.YTApp = window.YTApp || {};
       });
 
       metaSlot.querySelector('#watchJoinBtn')?.addEventListener('click', () => {
-        openMembershipModal(ch, ch.membershipTiers || [], video.membership, (m) => {
+        openMembershipModal(ch, ch.membershipTiers || [], video.membership, async (m) => {
           video.membership = m;
-          renderWatchMeta();
+          if (membersLocked) await renderWatchPage(mainEl, video.videoId);
+          else renderWatchMeta();
         });
       });
 
@@ -1254,22 +1582,97 @@ window.YTApp = window.YTApp || {};
       metaSlot.querySelector('#watchDislikeBtn').addEventListener('click', async () => {
         const res = await API.post('/api/reactions', { videoId: video.videoId, reaction: 'dislike' });
         video.userReaction = res.reaction;
+        const fresh = await API.get(`/api/video/${encodeURIComponent(video.videoId)}`);
+        video.likeCountText = fresh.likeCountText;
         renderWatchMeta();
       });
 
-      metaSlot.querySelector('#watchShareBtn').addEventListener('click', () => {
-        const shareUrl = `${window.location.origin}/watch?v=${encodeURIComponent(video.videoId)}`;
-        navigator.clipboard?.writeText(shareUrl).catch(() => {});
-        showToast('Share link copied!', 'success');
+      metaSlot.querySelector('#watchShareBtn').addEventListener('click', openShareAndClipModal);
+
+      metaSlot.querySelector('#watchThanksBtn')?.addEventListener('click', () => {
+        let pickedTier = '$5';
+        const body = openModal(`Send Super Thanks to ${ch.name || 'Creator'}`, `
+          <div class="field-group">
+            <label>Amount Tier</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              ${['$2', '$5', '$10', '$20', '$50'].map((amt) => `<button type="button" class="pill-btn ${amt === pickedTier ? 'primary' : ''}" data-sc-amt="${amt}">${amt}</button>`).join('')}
+            </div>
+          </div>
+          <div class="field-group">
+            <label>Display Name</label>
+            <input type="text" id="scAuthorInput" class="input-dark" value="${esc(state.activeChannel?.name || 'Supporter')}" />
+          </div>
+          <div class="field-group">
+            <label>Message (optional)</label>
+            <input type="text" id="scMsgInput" class="input-dark" maxlength="140" placeholder="Great video!" />
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <button type="button" class="pill-btn primary" id="scSendBtn">💸 Send Thanks</button>
+          </div>
+        `);
+        body.querySelectorAll('[data-sc-amt]').forEach((b) => {
+          b.addEventListener('click', () => {
+            pickedTier = b.dataset.scAmt;
+            body.querySelectorAll('[data-sc-amt]').forEach((x) => x.classList.remove('primary'));
+            b.classList.add('primary');
+          });
+        });
+        body.querySelector('#scSendBtn').addEventListener('click', async () => {
+          try {
+            await API.post(`/api/videos/${encodeURIComponent(video.videoId)}/superchats`, {
+              amountLabel: pickedTier,
+              senderName: body.querySelector('#scAuthorInput').value.trim(),
+              message: body.querySelector('#scMsgInput').value.trim()
+            });
+            closeModal();
+            showToast('Super Thanks sent!', 'success');
+            await refreshSuperchats();
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
+        });
+      });
+
+      const drawer = metaSlot.querySelector('#watchTranscriptDrawer');
+      const linesBox = metaSlot.querySelector('#transcriptLinesBox');
+      const paintTranscript = () => {
+        if (!linesBox) return;
+        linesBox.innerHTML = transcriptCues.length
+          ? transcriptCues.map((c) => `
+              <div class="transcript-line" data-tr-sec="${c.sec}">
+                <span style="color:var(--accent-blue);min-width:48px;">${Math.floor(c.sec / 60)}:${String(c.sec % 60).padStart(2, '0')}</span>
+                <span>${esc(c.label)}</span>
+              </div>
+            `).join('')
+          : `<div class="muted" style="font-size:13px;">No spoken transcript cues detected in VTT file.</div>`;
+        linesBox.querySelectorAll('[data-tr-sec]').forEach((row) => {
+          row.addEventListener('click', () => state.player.seekTo(Number(row.dataset.trSec || 0)));
+        });
+      };
+      if (transcriptOpen) paintTranscript();
+      metaSlot.querySelector('#closeTranscriptBtn')?.addEventListener('click', () => {
+        transcriptOpen = false;
+        drawer?.classList.add('hidden');
+      });
+      metaSlot.querySelector('#watchTranscriptBtn')?.addEventListener('click', async () => {
+        transcriptOpen = !transcriptOpen;
+        drawer?.classList.toggle('hidden', !transcriptOpen);
+        if (transcriptOpen && !transcriptCues.length && video.subtitles?.[0]?.url) {
+          try {
+            const raw = await fetch(video.subtitles[0].url).then((r) => r.text());
+            transcriptCues = parseVttCues(raw);
+          } catch { transcriptCues = []; }
+        }
+        if (transcriptOpen) paintTranscript();
       });
 
       metaSlot.querySelector('#watchSaveBtn').addEventListener('click', () => openSaveToPlaylistModal(video));
 
       const dlBtn = metaSlot.querySelector('#watchDownloadBtn');
       const dlMenu = metaSlot.querySelector('#watchDownloadMenu');
-      dlBtn.addEventListener('click', (e) => {
+      dlBtn?.addEventListener('click', (e) => {
         e.stopPropagation();
-        dlMenu.classList.toggle('hidden');
+        dlMenu?.classList.toggle('hidden');
       });
 
       const descText = metaSlot.querySelector('#watchDescText');
@@ -1289,6 +1692,7 @@ window.YTApp = window.YTApp || {};
     }
 
     renderWatchMeta();
+    refreshSuperchats();
     state.player.onViewUpdatedCallback = (vRes) => {
       if (vRes?.viewsText) {
         video.views = vRes.views;
@@ -1437,14 +1841,17 @@ window.YTApp = window.YTApp || {};
             <button type="button" class="pill-btn primary" id="globalNewPostBtn">+ Create Post</button>
           </div>
           <div class="posts-feed">
-            ${posts.length ? posts.map((p) => renderPostCardHTML(p, true, true)).join('') : `<p class="muted">No community posts yet.</p>`}
+            ${posts.length ? posts.map((p) => {
+              const owner = Boolean(p.isOwner || state.ownedChannelIds?.has(p.channelId));
+              return renderPostCardHTML(p, Boolean(owner || p.hasMembership), owner);
+            }).join('') : `<p class="muted">No community posts yet.</p>`}
           </div>
         </div>
       `;
       mainEl.querySelector('#globalNewPostBtn').addEventListener('click', () => {
         openCreatePostModal(state.settings.active_channel_id, () => renderLibraryPage(mainEl, 'community'));
       });
-      bindPostAndCardInteractions(mainEl, { posts, activeMembership: true }, { isOwner: true, id: state.settings.active_channel_id });
+      bindPostAndCardInteractions(mainEl, { posts, activeMembership: false }, { isOwner: false, id: state.settings.active_channel_id });
     } else if (mode === 'your-videos') {
       const chId = state.settings.active_channel_id || state.activeChannel?.id;
       if (!chId) {
@@ -1647,7 +2054,16 @@ window.YTApp = window.YTApp || {};
     });
     syncSeoForRoute(url.pathname + url.search);
 
-    if (p !== '/watch' && state.player?.currentVideo && !state.player.getActiveMedia().paused && !state.player.mini) {
+    if (p === '/shorts') {
+      if (state.player?.currentVideo && !state.player.getActiveMedia().paused) {
+        state.player.getActiveMedia().pause();
+      }
+      if (state.player?.mini) {
+        state.player.mini = false;
+        state.player.miniDock.classList.add('hidden');
+        state.player.park();
+      }
+    } else if (p !== '/watch' && state.player?.currentVideo && !state.player.getActiveMedia().paused && !state.player.mini) {
       state.player.mini = true;
       state.player.miniDock.classList.remove('hidden');
       state.player.mountTo(state.player.miniStage);
@@ -1771,6 +2187,29 @@ window.YTApp = window.YTApp || {};
       }, 150);
     });
 
+    searchInput.addEventListener('keydown', (e) => {
+      if (sugBox.classList.contains('hidden')) return;
+      const items = [...sugBox.querySelectorAll('.suggestion-item')];
+      if (!items.length) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        state.suggestionIndex = (state.suggestionIndex + 1) % items.length;
+        items.forEach((el, idx) => el.classList.toggle('active', idx === state.suggestionIndex));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        state.suggestionIndex = state.suggestionIndex <= 0 ? items.length - 1 : state.suggestionIndex - 1;
+        items.forEach((el, idx) => el.classList.toggle('active', idx === state.suggestionIndex));
+      } else if (e.key === 'Escape') {
+        hideSuggestions();
+      } else if (e.key === 'Enter' && state.suggestionIndex >= 0 && items[state.suggestionIndex]) {
+        e.preventDefault();
+        const picked = items[state.suggestionIndex].dataset.sug || '';
+        searchInput.value = picked;
+        hideSuggestions();
+        if (picked) navigate(`/results?search_query=${encodeURIComponent(picked)}`);
+      }
+    });
+
     searchInput.addEventListener('blur', () => setTimeout(hideSuggestions, 150));
     clearBtn.addEventListener('click', () => {
       searchInput.value = '';
@@ -1801,6 +2240,8 @@ window.YTApp = window.YTApp || {};
       rec.start();
     });
 
+    const notifBtn = document.getElementById('notifBellBtn');
+    const notifPop = document.getElementById('notifPopover');
     const qsBtn = document.getElementById('customizeAppBtn');
     const qsPop = document.getElementById('quickSettingsPopover');
     const createBtn = document.getElementById('createMenuBtn');
@@ -1808,8 +2249,18 @@ window.YTApp = window.YTApp || {};
     const profBtn = document.getElementById('profileMenuBtn');
     const profPop = document.getElementById('profileMenuPopover');
 
+    notifBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      qsPop?.classList.add('hidden');
+      createPop.classList.add('hidden');
+      profPop.classList.add('hidden');
+      const willOpen = notifPop?.classList.contains('hidden');
+      notifPop?.classList.toggle('hidden');
+      if (willOpen) refreshNotifications();
+    });
     qsBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
+      notifPop?.classList.add('hidden');
       createPop.classList.add('hidden');
       profPop.classList.add('hidden');
       renderQuickSettingsMenu();
@@ -1817,18 +2268,22 @@ window.YTApp = window.YTApp || {};
     });
     createBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      notifPop?.classList.add('hidden');
       qsPop?.classList.add('hidden');
       profPop.classList.add('hidden');
       createPop.classList.toggle('hidden');
     });
     profBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      notifPop?.classList.add('hidden');
       qsPop?.classList.add('hidden');
       createPop.classList.add('hidden');
       profPop.classList.toggle('hidden');
     });
     document.addEventListener('click', (e) => {
       if (!e.target.closest('#quickSettingsPopover')) qsPop?.classList.add('hidden');
+      if (!e.target.closest('#notifAnchor')) notifPop?.classList.add('hidden');
+      if (!e.target.closest('#watchDownloadMenu')) document.getElementById('watchDownloadMenu')?.classList.add('hidden');
       createPop.classList.add('hidden');
       profPop.classList.add('hidden');
     });
@@ -1883,7 +2338,9 @@ window.YTApp = window.YTApp || {};
     });
     document.getElementById('switchChannelBtn').addEventListener('click', () => {
       profPop.classList.add('hidden');
-      openCreateChannelModal((ch) => navigate(`/channel/${encodeURIComponent(ch.id)}`));
+      openSwitchOrCreateChannelModal((ch) => {
+        if (ch?.id) navigate(`/channel/${encodeURIComponent(ch.id)}`);
+      });
     });
 
     document.addEventListener('keydown', (e) => {
@@ -1900,8 +2357,8 @@ window.YTApp = window.YTApp || {};
       if (key === ' ' || key === 'k') { e.preventDefault(); state.player.togglePlay(); }
       else if (key === 'j') { e.preventDefault(); state.player.seekBy(-10); }
       else if (key === 'l') { e.preventDefault(); state.player.seekBy(10); }
-      else if (key === 'ArrowLeft') { e.preventDefault(); state.player.seekBy(-5); }
-      else if (key === 'ArrowRight') { e.preventDefault(); state.player.seekBy(5); }
+      else if (key === 'arrowleft') { e.preventDefault(); state.player.seekBy(-5); }
+      else if (key === 'arrowright') { e.preventDefault(); state.player.seekBy(5); }
       else if (key === 'f') { e.preventDefault(); state.player.toggleFullscreen(); }
       else if (key === 'm') { e.preventDefault(); state.player.toggleMute(); }
       else if (key === 't') { e.preventDefault(); state.player.toggleTheater(); }
@@ -1971,7 +2428,7 @@ window.YTApp = window.YTApp || {};
       state.player.setSpeed(settings.default_speed || 1);
     } catch { /* defaults */ }
     applySettingsToUI();
-    await Promise.all([refreshPortsUI(), refreshActiveChannelUI(), refreshSidebarSubs(), refreshAuthStatusUI()]);
+    await Promise.all([refreshPortsUI(), refreshActiveChannelUI(), refreshSidebarSubs(), refreshAuthStatusUI(), refreshNotifications()]);
     const u = new URL(window.location.href);
     if (u.searchParams.get('auth') === 'google_ok') {
       showToast('Signed in with Google!', 'success');

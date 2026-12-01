@@ -69,6 +69,7 @@ PUBLIC_URL_MUSIC=https://music.larptube.example.com
 PUBLIC_URL_STUDIO=https://studio.larptube.example.com
 
 CORS_ORIGINS=https://larptube.example.com,https://kids.larptube.example.com,https://music.larptube.example.com,https://studio.larptube.example.com
+COOKIE_DOMAIN=.example.com
 AUTH_SESSION_SECRET=<generate-with: openssl rand -hex 32>
 GOOGLE_REDIRECT_URI=https://larptube.example.com/api/auth/google/callback
 LARPTUBE_API_REQUIRE_KEY=true
